@@ -125,8 +125,8 @@ public/fonts/    # Inter (OFL)
 
 1. Implementa el parser en `src/core/` o `src/io/`.
 2. Devuelve objetos Fabric con `layerId` asignado.
-3. Añade el filtro en `src/core/fileApi.ts`.
-4. Integra la detección por extensión en `WorkspaceController.openDocument`.
+3. Añade el filtro en `src/core/fileApi.ts`. En el escritorio el `<input accept>` lista las extensiones. En iPhone e iPad no se pone `accept`: iOS no tiene UTI para `.lbrn`, `.lbrn2`, `.obrn` o `.dxf` y las deja deshabilitadas en Archivos. El archivo se comprueba después en `src/core/filePick.ts`. El selector es siempre `<input type="file">` (iOS no tiene `showOpenFilePicker`) y el `click()` tiene que ocurrir en el mismo turno que el toque.
+4. Integra la detección por extensión y contenido en `WorkspaceController.openDocument`.
 5. Añade pruebas round-trip si el formato se puede exportar.
 
 ## LightBurn

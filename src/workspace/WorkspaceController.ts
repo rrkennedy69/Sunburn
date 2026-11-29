@@ -38,8 +38,9 @@ import {
   pickProject,
   saveProjectFile,
   saveTextFile,
+  isElectron,
 } from '@/core/fileApi';
-import { dropKindForFile } from '@/core/dropRouting';
+import { incomingKind, unsupportedFileMessage } from '@/core/filePick';
 import { addRecentFile } from '@/state/recentStore';
 import { filesystemPath, rememberProject } from '@/state/projectLibrary';
 import { requestDiscardConfirmation } from '@/state/discardGuard';
@@ -1748,7 +1749,7 @@ export class WorkspaceController implements WorkspaceApi {
   async dropFiles(files: DroppedFile[], at?: { x: number; y: number }): Promise<void> {
     let placed = false;
     for (const file of files) {
-      const kind = dropKindForFile(file.name);
+      const kind = incomingKind({ name: file.name, text: file.text, dataUrl: file.dataUrl });
       try {
         if (kind === 'project' || kind === 'lightburn') {
           if (file.path) {
@@ -1786,7 +1787,7 @@ export class WorkspaceController implements WorkspaceApi {
           continue;
         }
 
-        this.setStatus(`Unsupported file type: ${file.name}`);
+        this.setStatus(unsupportedFileMessage(file.name));
       } catch (err) {
         this.setStatus(`Could not open ${file.name}: ${(err as Error).message}`);
       }
@@ -1864,13 +1865,26 @@ export class WorkspaceController implements WorkspaceApi {
   }
 
   async openDocument(): Promise<boolean> {
-    const file = await pickProject();
-    if (!file) return false;
+    // The native dialog is not tied to the click, so Electron can ask about
+    // unsaved work first. In the browser the file input has to open inside
+    // this call, before any await, or iOS will ignore the click.
+    if (isElectron() && !(await requestDiscardConfirmation())) return false;
+    const picked = await pickProject();
+    if (!picked) return false;
+    if (!picked.ok) {
+      this.setStatus(picked.message);
+      return false;
+    }
+    if (!isElectron() && !(await requestDiscardConfirmation())) return false;
+    const { file, kind } = picked;
     if (file.path) return this.openPath(file.path);
-    if (!file.text) return false;
+    if (!file.text) {
+      this.setStatus(`Could not read "${file.name}".`);
+      return false;
+    }
     // Browser fallback: no absolute path, so the file is remembered in IndexedDB.
     try {
-      if (/\.(lbrn|lbrn2)$/i.test(file.name)) {
+      if (kind === 'lightburn') {
         const result = await parseLightBurn(file.text);
         await this.applyLightBurnImport(result, baseName(file.name));
         return true;
@@ -1893,10 +1907,21 @@ export class WorkspaceController implements WorkspaceApi {
   }
 
   async openLightBurn(): Promise<void> {
-    const file = await pickProject();
-    if (!file?.text) return;
-    if (!/\.(lbrn|lbrn2)$/i.test(file.name)) {
+    if (isElectron() && !(await requestDiscardConfirmation())) return;
+    const picked = await pickProject();
+    if (!picked) return;
+    if (!picked.ok) {
+      this.setStatus(picked.message);
+      return;
+    }
+    if (picked.kind !== 'lightburn') {
       this.setStatus('Choose a .lbrn or .lbrn2 file');
+      return;
+    }
+    if (!isElectron() && !(await requestDiscardConfirmation())) return;
+    const { file } = picked;
+    if (!file.text) {
+      this.setStatus(`Could not read "${file.name}".`);
       return;
     }
     try {
@@ -1999,17 +2024,22 @@ export class WorkspaceController implements WorkspaceApi {
   }
 
   async importFile(): Promise<void> {
-    const file = await pickArtwork();
-    if (!file) return;
+    const picked = await pickArtwork();
+    if (!picked) return;
+    if (!picked.ok) {
+      this.setStatus(picked.message);
+      return;
+    }
+    const { file, kind } = picked;
     try {
-      if (file.text && /\.svg$/i.test(file.name)) {
+      if (kind === 'svg' && file.text) {
         await this.importSvg(file.text);
-      } else if (file.text && /\.dxf$/i.test(file.name)) {
+      } else if (kind === 'dxf' && file.text) {
         this.importDxf(file.text);
-      } else if (file.dataUrl) {
+      } else if (kind === 'image' && file.dataUrl) {
         await this.importImage(file.dataUrl);
       } else {
-        this.setStatus('Unsupported file type');
+        this.setStatus(`Could not read "${file.name}".`);
       }
     } catch (err) {
       this.setStatus(`Import failed: ${(err as Error).message}`);
@@ -4353,9 +4383,7 @@ export class WorkspaceController implements WorkspaceApi {
           return;
         case 'o':
           e.preventDefault();
-          void requestDiscardConfirmation().then((ok) => {
-            if (ok) void this.openDocument();
-          });
+          void this.openDocument();
           return;
         case 'n':
           e.preventDefault();

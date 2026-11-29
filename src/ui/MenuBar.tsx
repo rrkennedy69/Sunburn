@@ -65,8 +65,8 @@ const MENUS: MenuDef[] = [
         action: () => window.dispatchEvent(new Event('openburn:home')),
       },
       { label: 'New', shortcut: 'Ctrl+N', action: () => void guardThen(() => ws?.newDocument()) },
-      { label: 'Open…', shortcut: 'Ctrl+O', action: () => void guardThen(() => void ws?.openDocument()) },
-      { label: 'Open LightBurn Project…', action: () => void guardThen(() => void ws?.openLightBurn()) },
+      { label: 'Open…', shortcut: 'Ctrl+O', action: () => void ws?.openDocument() },
+      { label: 'Open LightBurn Project…', action: () => void ws?.openLightBurn() },
       ...(recent.length > 0
         ? [
             { separator: true },
