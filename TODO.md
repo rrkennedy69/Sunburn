@@ -234,6 +234,7 @@ falta migrar documentos ni preferencias guardadas.
 #### P5 — Archivos e import/export
 - [ ] **Exportar DXF** (hoy solo importa) y **PDF**
 - [ ] Importar **`.ai` / `.eps`** y filtro de importación SVG para estilos de trazo
+- [x] **Selector de archivos en iOS**: en iPhone/iPad no se usa `accept` con extensiones propias (Archivos las deja en gris); el archivo se valida al elegirlo. El `click()` del input va en el mismo turno que el toque
 - [ ] 🟡 **Asociación de archivos** y abrir `.obrn`/`.lbrn2` con doble clic (*file associations* + single-instance)
 
 #### P6 — Fundamentos de app de escritorio (transversal)

@@ -300,9 +300,17 @@ export default function App() {
             }}
             onOpenFile={() => {
               if (!controller) return;
+              const before = store.getState().statusText;
               setHomeError(null);
+              // openDocument opens the file input before its first await, so
+              // this has to stay synchronous with the tap.
               void controller.openDocument().then((opened) => {
-                if (opened) setHomeOpen(false);
+                if (opened) {
+                  setHomeOpen(false);
+                  return;
+                }
+                const after = store.getState().statusText;
+                if (after !== before) setHomeError(after);
               });
             }}
             onOpenLocal={(project) => void openStored(project, 'device')}

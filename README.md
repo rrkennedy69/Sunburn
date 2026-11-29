@@ -94,7 +94,7 @@ Connect from the Laser panel. Web Serial asks you to pick a port. The simulator 
 
 ## What this version keeps from OpenBurn
 
-Vector drawing, layers and cut settings, image modes, animated preview, material tests, image tracing, and `.lbrn` / `.lbrn2` import and export. Project files are still `.obrn` with `format: "openburn"` so existing OpenBurn files open.
+Vector drawing, layers and cut settings, image modes, animated preview, material tests, image tracing, and `.lbrn` / `.lbrn2` import and export. Project files are still `.obrn` with `format: "openburn"` so existing OpenBurn files open. On iPhone and iPad the file picker does not filter by extension, because iOS would grey out `.lbrn`, `.lbrn2`, `.obrn`, and `.dxf`. SunBurn checks the file after you choose it and tells you if it is not a project, SVG, DXF, or image.
 
 ## What is still stubbed or limited
 
