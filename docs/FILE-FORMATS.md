@@ -191,6 +191,11 @@ Formatos:
 | `.ovbrn` | ✅ | — | Proyecto nativo legado (solo lectura) |
 | `.lbrn` | ✅ | ✅ | Intercambio LightBurn (legado) |
 | `.lbrn2` | ✅ | ✅ | Intercambio LightBurn (actual) |
+| `.lbzip` | ✅ | — | LightBurn bundle (devices, prefs, libraries, machine settings) |
+| `.lbdev` | ✅ | — | LightBurn device profile |
+| `.lbprefs` / `prefs.ini` | ✅ | — | LightBurn preferences |
+| `.clb` | ✅ | — | LightBurn material / cut library |
+| `.lbset` | ✅ | — | LightBurn GRBL machine settings |
 | `.svg` | ✅ | ✅ | Vectorial |
 | `.dxf` | ✅ (LINE/LWPOLYLINE/POLYLINE/CIRCLE/ARC/TEXT) | — | CAD |
 | `.png/.jpg/.gif/.bmp/.webp` | ✅ | — | Raster (imagen) |

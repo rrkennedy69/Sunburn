@@ -1,4 +1,4 @@
-import type { LayerDef } from '@/types/document';
+import type { CutSettings, LayerDef } from '@/types/document';
 
 export interface MaterialEntry {
   id: string;
@@ -9,6 +9,11 @@ export interface MaterialEntry {
   passes: number;
   mode: 'line' | 'fill';
   kerf: number;
+  minPower?: number;
+  interval?: number;
+  zOffset?: number;
+  airAssist?: boolean;
+  description?: string;
 }
 
 export const MATERIAL_STORAGE_KEY = 'openburn.materials.v1';
@@ -58,5 +63,28 @@ export function materialFromLayer(layer: LayerDef): MaterialEntry {
     passes: layer.settings.passes,
     mode: layer.settings.mode === 'fill' ? 'fill' : 'line',
     kerf: layer.settings.kerf ?? 0,
+    minPower: layer.settings.minPower,
+    interval: layer.settings.interval,
+    zOffset: layer.settings.zOffset,
+    airAssist: layer.settings.airAssist,
   };
+}
+
+export function materialKey(material: Pick<MaterialEntry, 'name' | 'thickness' | 'mode'>): string {
+  return `${material.name.trim().toLowerCase()}|${material.thickness.trim().toLowerCase()}|${material.mode}`;
+}
+
+export function cutSettingsFromMaterial(material: MaterialEntry): Partial<CutSettings> {
+  const patch: Partial<CutSettings> = {
+    speed: material.speed,
+    power: material.power,
+    passes: material.passes,
+    mode: material.mode,
+    kerf: material.kerf,
+  };
+  if (material.minPower !== undefined) patch.minPower = material.minPower;
+  if (material.interval !== undefined) patch.interval = material.interval;
+  if (material.zOffset !== undefined) patch.zOffset = material.zOffset;
+  if (material.airAssist !== undefined) patch.airAssist = material.airAssist;
+  return patch;
 }

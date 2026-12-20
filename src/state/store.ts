@@ -115,7 +115,7 @@ function loadDevice(): DeviceConfig {
     const raw = localStorage.getItem(DEVICE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<DeviceConfig>;
-      return { ...DEFAULT_DEVICE, ...parsed };
+      return { ...DEFAULT_DEVICE, ...parsed, name: parsed.name?.trim() || DEFAULT_DEVICE.name };
     }
   } catch {
     /* ignore corrupted settings */

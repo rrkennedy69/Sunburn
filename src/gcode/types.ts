@@ -120,6 +120,10 @@ export interface DeviceConfig {
   zFeedRate: number;
   /** GCode command used to enable air assist */
   airAssistCommand: 'M7' | 'M8';
+  /** Optional start GCode imported from a LightBurn device profile */
+  startGCode?: string;
+  /** Optional end GCode imported from a LightBurn device profile */
+  endGCode?: string;
 }
 
 export const DEFAULT_DEVICE: DeviceConfig = {

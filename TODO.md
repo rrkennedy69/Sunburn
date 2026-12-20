@@ -215,7 +215,7 @@ falta migrar documentos ni preferencias guardadas.
 - [ ] **Velocidad/potencia por objeto** visible y editable en la tabla Cuts/Layers
 - [ ] **Cut order** por capa (orden de ejecución de segmentos) más fino
 - [ ] **Optimización por capa** con *save settings as default*
-- [ ] 🟡 **Biblioteca de materiales**: búsqueda, presets por modo e **import/export** — hoy es `localStorage` sin compartir
+- [x] 🟡 **Biblioteca de materiales**: import from LightBurn `.clb` (search and export still pending)
 - [ ] **Velocidad de desplazamiento (travel)** por capa separada del rapid rate global
 
 #### P3 — Máquina y taller

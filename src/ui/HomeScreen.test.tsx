@@ -34,6 +34,7 @@ function renderHome(
 ) {
   const onNew = vi.fn();
   const onOpenFile = vi.fn();
+  const onImportLightBurn = vi.fn();
   const onOpenLocal = vi.fn();
   const onOpenDrive = vi.fn();
   render(
@@ -41,6 +42,7 @@ function renderHome(
       ready
       onNew={onNew}
       onOpenFile={onOpenFile}
+      onImportLightBurn={onImportLightBurn}
       onOpenLocal={onOpenLocal}
       onOpenDrive={onOpenDrive}
       loadLocal={overrides.loadLocal ?? (async () => [])}
@@ -51,12 +53,12 @@ function renderHome(
       writeClientId={() => undefined}
     />,
   );
-  return { onNew, onOpenFile, onOpenLocal, onOpenDrive };
+  return { onNew, onOpenFile, onImportLightBurn, onOpenLocal, onOpenDrive };
 }
 
 describe('ui/HomeScreen', () => {
   it('opens a saved project and starts a new one', async () => {
-    const { onNew, onOpenFile, onOpenLocal } = renderHome({
+    const { onNew, onOpenFile, onImportLightBurn, onOpenLocal } = renderHome({
       loadLocal: async () => [localProject],
     });
 
@@ -72,6 +74,8 @@ describe('ui/HomeScreen', () => {
     expect(onNew).toHaveBeenCalled();
     await userEvent.click(screen.getByRole('button', { name: 'Open from disk' }));
     expect(onOpenFile).toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'Import LightBurn config' }));
+    expect(onImportLightBurn).toHaveBeenCalled();
   });
 
   it('lists Drive projects when a session is already stored', async () => {
