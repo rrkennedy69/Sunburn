@@ -14,6 +14,7 @@ interface Props {
   error?: string | null;
   onNew: () => void;
   onOpenFile: () => void;
+  onImportLightBurn?: () => void;
   onOpenLocal: (project: StoredProject) => void;
   onOpenDrive: (project: StoredProject) => void;
   loadLocal?: () => Promise<StoredProject[]>;
@@ -82,6 +83,7 @@ export function HomeScreen({
   error,
   onNew,
   onOpenFile,
+  onImportLightBurn,
   onOpenLocal,
   onOpenDrive,
   loadLocal = listStoredProjects,
@@ -203,6 +205,11 @@ export function HomeScreen({
           <button type="button" className="btn home-btn" disabled={!ready} onClick={onOpenFile}>
             Open from disk
           </button>
+          {onImportLightBurn && (
+            <button type="button" className="btn home-btn" disabled={!ready} onClick={onImportLightBurn}>
+              Import LightBurn config
+            </button>
+          )}
         </div>
       </header>
 
@@ -210,7 +217,8 @@ export function HomeScreen({
         <p className="home-lead">
           Design a laser job on the bed, preview the toolpath, and send it to a GRBL machine.
           Projects you save stay in this browser. Google Drive projects show up here when you are
-          signed in.
+          signed in. Coming from LightBurn? Import a bundle, device, preferences, material library,
+          or machine settings file.
         </p>
         {error && <p className="home-error">{error}</p>}
 

@@ -9,6 +9,7 @@ import { Field, Modal, NumberField, Panel, ToolButton, useUnits, useWorkspace } 
 import { CutsLayersPanel } from './CutsLayersPanel';
 import {
   MATERIALS_UPDATED_EVENT,
+  cutSettingsFromMaterial,
   loadMaterials,
   materialFromLayer,
   saveMaterials,
@@ -348,13 +349,7 @@ function MaterialPanel() {
             disabled={!active || !current}
             onClick={() => {
               if (!active || !current) return;
-              store.updateCutSettings(active.id, {
-                speed: current.speed,
-                power: current.power,
-                passes: current.passes,
-                mode: current.mode,
-                kerf: current.kerf,
-              });
+              store.updateCutSettings(active.id, cutSettingsFromMaterial(current));
             }}
           >
             Apply to layer

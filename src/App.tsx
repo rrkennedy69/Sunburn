@@ -19,7 +19,22 @@ import { UpdateBanner, UpdateDialog } from '@/ui/UpdateDialog';
 import { DiscardChangesDialog } from '@/ui/DiscardChangesDialog';
 import { RecoveryDialog } from '@/ui/RecoveryDialog';
 import { HomeScreen } from '@/ui/HomeScreen';
+import { LightBurnImportDialog } from '@/ui/LightBurnImportDialog';
 import { checkForUpdates } from '@/state/updateStore';
+import {
+  LIGHTBURN_IMPORT_EVENT,
+  LIGHTBURN_PREVIEW_EVENT,
+  startLightBurnConfigImport,
+  type LightBurnPreviewDetail,
+} from '@/state/lightburnImport';
+import type { ImportPreview } from '@/io/lightburnConfig/types';
+import {
+  DEVICES_UPDATED_EVENT,
+  loadDeviceLibrary,
+  type StoredDevice,
+} from '@/state/deviceLibrary';
+import { activateStoredDevice } from '@/io/lightburnConfig/apply';
+import { loadMachineSettings } from '@/state/machineSettingsStore';
 import { confirmLeaveToHome } from '@/state/homeNavigation';
 import { DISCARD_CONFIRM_EVENT } from '@/state/discardGuard';
 import { AutosaveScheduler } from '@/state/autosave';
@@ -39,6 +54,7 @@ export default function App() {
   const [discardOpen, setDiscardOpen] = useState(false);
   const [homeOpen, setHomeOpen] = useState(true);
   const [homeError, setHomeError] = useState<string | null>(null);
+  const [lightburnPreview, setLightburnPreview] = useState<ImportPreview | null>(null);
   const [recovery, setRecovery] = useState<OpenBurnAutosaveRecord | null>(null);
   const [recoveryBusy, setRecoveryBusy] = useState(false);
   const machineConnected = useMachineSelector((s) => s.connected);
@@ -48,13 +64,26 @@ export default function App() {
     const onSettings = () => setSettingsOpen(true);
     const onDevice = () => setDeviceOpen(true);
     const onReset = () => setLayoutKey((k) => k + 1);
+    const onLightBurnImport = () => {
+      void startLightBurnConfigImport().then((preview) => {
+        if (preview) setLightburnPreview(preview);
+      });
+    };
+    const onLightBurnPreview = (event: Event) => {
+      const detail = (event as CustomEvent<LightBurnPreviewDetail>).detail;
+      if (detail?.preview) setLightburnPreview(detail.preview);
+    };
     window.addEventListener('openburn:settings', onSettings);
     window.addEventListener('openburn:device-settings', onDevice);
     window.addEventListener('openburn:reset-layout', onReset);
+    window.addEventListener(LIGHTBURN_IMPORT_EVENT, onLightBurnImport);
+    window.addEventListener(LIGHTBURN_PREVIEW_EVENT, onLightBurnPreview);
     return () => {
       window.removeEventListener('openburn:settings', onSettings);
       window.removeEventListener('openburn:device-settings', onDevice);
       window.removeEventListener('openburn:reset-layout', onReset);
+      window.removeEventListener(LIGHTBURN_IMPORT_EVENT, onLightBurnImport);
+      window.removeEventListener(LIGHTBURN_PREVIEW_EVENT, onLightBurnPreview);
     };
   }, []);
 
@@ -287,6 +316,15 @@ export default function App() {
 
         {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
         {deviceOpen && <DeviceSettingsDialog onClose={() => setDeviceOpen(false)} />}
+        {lightburnPreview && (
+          <LightBurnImportDialog
+            preview={lightburnPreview}
+            onClose={() => setLightburnPreview(null)}
+            onImported={(summary) => {
+              store.setState({ statusText: summary || 'LightBurn configuration imported' });
+            }}
+          />
+        )}
         {updateOpen && <UpdateDialog onClose={() => setUpdateOpen(false)} />}
         {homeOpen && (
           <HomeScreen
@@ -311,6 +349,12 @@ export default function App() {
                 }
                 const after = store.getState().statusText;
                 if (after !== before) setHomeError(after);
+              });
+            }}
+            onImportLightBurn={() => {
+              // The picker must open in the same tap as the button.
+              void startLightBurnConfigImport().then((preview) => {
+                if (preview) setLightburnPreview(preview);
               });
             }}
             onOpenLocal={(project) => void openStored(project, 'device')}
@@ -359,6 +403,21 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
         </button>
       }
     >
+      <div className="field-row" style={{ marginBottom: 10 }}>
+        <button
+          type="button"
+          className="btn"
+          onClick={() => {
+            void startLightBurnConfigImport().then((preview) => {
+              if (preview) {
+                window.dispatchEvent(new CustomEvent(LIGHTBURN_PREVIEW_EVENT, { detail: { preview } }));
+              }
+            });
+          }}
+        >
+          Import LightBurn Config…
+        </button>
+      </div>
       <h4 style={{ margin: '0 0 8px' }}>General</h4>
       <div className="field-row">
         <span className="field-label">Units</span>
@@ -571,22 +630,78 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
 function DeviceSettingsDialog({ onClose }: { onClose: () => void }) {
   const state = useAppState();
   const units = state.doc.units;
-  const [name, setName] = useState('GRBL');
+  const [library, setLibrary] = useState(() => loadDeviceLibrary());
+  const [machineFiles, setMachineFiles] = useState(() => loadMachineSettings());
+
+  useEffect(() => {
+    const reload = () => {
+      setLibrary(loadDeviceLibrary());
+      setMachineFiles(loadMachineSettings());
+    };
+    window.addEventListener(DEVICES_UPDATED_EVENT, reload);
+    window.addEventListener('sunburn:machine-settings-updated', reload);
+    return () => {
+      window.removeEventListener(DEVICES_UPDATED_EVENT, reload);
+      window.removeEventListener('sunburn:machine-settings-updated', reload);
+    };
+  }, []);
+
+  const active = library.devices.find((d) => d.id === library.activeId) ?? null;
 
   return (
     <Modal
       title="Device Settings"
       onClose={onClose}
-      width={420}
+      width={460}
       footer={
         <button className="btn primary" onClick={onClose}>
           Close
         </button>
       }
     >
+      <div className="field-row" style={{ marginBottom: 10 }}>
+        <button
+          type="button"
+          className="btn"
+          onClick={() => {
+            void startLightBurnConfigImport().then((preview) => {
+              if (preview) {
+                window.dispatchEvent(new CustomEvent(LIGHTBURN_PREVIEW_EVENT, { detail: { preview } }));
+              }
+            });
+          }}
+        >
+          Import LightBurn Config…
+        </button>
+      </div>
+      {library.devices.length > 0 && (
+        <div className="field-row">
+          <span className="field-label">Device</span>
+          <select
+            className="input"
+            value={library.activeId ?? ''}
+            onChange={(e) => {
+              const device = library.devices.find((d) => d.id === e.target.value);
+              if (!device) return;
+              activateStoredDevice(device);
+              setLibrary(loadDeviceLibrary());
+            }}
+          >
+            {library.devices.map((device: StoredDevice) => (
+              <option key={device.id} value={device.id}>
+                {device.name} ({device.controller}, {device.width}×{device.height} mm)
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
       <div className="field-row">
         <span className="field-label">Name</span>
-        <input className="input" value={name} onChange={(e) => setName(e.target.value)} />
+        <input
+          className="input"
+          value={state.device.name}
+          onChange={(e) => store.updateDevice({ name: e.target.value })}
+        />
       </div>
       <div className="field-row">
         <span className="field-label">Type</span>
@@ -594,6 +709,12 @@ function DeviceSettingsDialog({ onClose }: { onClose: () => void }) {
           <option value="grbl">GRBL (GCode)</option>
         </select>
       </div>
+      {active && !active.liveControl && (
+        <p className="hint">
+          {active.name} uses a {active.controller} controller. The name and bed size are saved. Live
+          laser control currently supports GRBL.
+        </p>
+      )}
       <h4 style={{ margin: '12px 0 8px' }}>Work area</h4>
       <div className="field-row">
         <span className="field-label">X</span>
@@ -621,6 +742,29 @@ function DeviceSettingsDialog({ onClose }: { onClose: () => void }) {
         />
         Show bed outline
       </label>
+      {(state.device.startGCode || state.device.endGCode) && (
+        <>
+          <h4 style={{ margin: '12px 0 8px' }}>Imported GCode</h4>
+          {state.device.startGCode && (
+            <p className="hint">Start GCode: {state.device.startGCode}</p>
+          )}
+          {state.device.endGCode && <p className="hint">End GCode: {state.device.endGCode}</p>}
+        </>
+      )}
+      {machineFiles.length > 0 && (
+        <>
+          <h4 style={{ margin: '12px 0 8px' }}>Imported machine settings</h4>
+          {machineFiles.map((file) => (
+            <p key={file.id} className="hint">
+              {file.name}
+              {file.maxS !== undefined ? ` · $30 = ${file.maxS}` : ''}
+              {file.bedWidth !== undefined && file.bedHeight !== undefined
+                ? ` · $130/$131 = ${file.bedWidth} × ${file.bedHeight} mm`
+                : ''}
+            </p>
+          ))}
+        </>
+      )}
       <p className="hint" style={{ marginTop: 12 }}>
         Serial communication uses the Web Serial API. In the desktop build, choose a port in the
         Laser panel to grant access; the simulator lets you try job streaming without hardware.

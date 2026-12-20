@@ -87,6 +87,7 @@ const MENUS: MenuDef[] = [
       { label: 'Google Drive…', dialog: 'google' },
       { separator: true },
       { label: 'Import…', shortcut: 'Ctrl+I', action: () => void ws?.importFile() },
+      { label: 'Import LightBurn Config…', action: () => window.dispatchEvent(new Event('sunburn:import-lightburn')) },
       { label: 'Export SVG…', action: () => void ws?.exportSvg() },
       { label: 'Export GCode…', shortcut: 'Ctrl+E', action: () => void ws?.exportGcode(false) },
       { label: 'Export LightBurn (.lbrn)…', action: () => void ws?.saveLightBurn('lbrn') },

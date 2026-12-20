@@ -1493,6 +1493,22 @@ input[type='color'].layer-swatch::-webkit-color-swatch {
   }
 }
 
+.import-section {
+  margin-top: 12px;
+}
+
+.import-list {
+  margin: 6px 0 0 18px;
+  padding: 0;
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.import-notes {
+  margin-top: 8px;
+}
+
 /* ------------------------------------------------------------------ home */
 
 .home-screen {

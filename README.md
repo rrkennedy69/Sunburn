@@ -16,6 +16,22 @@ If you are signed in to Google Drive, projects saved there are listed too. Signi
 
 The sun mark at the top left of the editor returns to Home. When the open project has unsaved changes, SunBurn asks you to save, discard, or cancel.
 
+## Import from LightBurn
+
+If you are moving from LightBurn, use **Import LightBurn config** on the Home screen, **File → Import LightBurn Config…**, or the same button in Settings and Device Settings. You can pick one file, several files, or a `.lbzip` bundle.
+
+SunBurn reads:
+
+- `.lbdev` device profiles (name, bed size, origin, baud, S-value max, Z options, start/end GCode, homing)
+- `.lbprefs` and `prefs.ini` (units, grid, snapping, jog distance and speed)
+- `.clb` material libraries (speed, power, passes, interval, kerf, air assist)
+- `.lbset` GRBL machine settings (`$30`, `$130`/`$131`, and the rest of the `$` list)
+- `.lbzip` bundles that contain any of the files above
+
+A preview lists what was found so you can uncheck anything you do not want. Existing projects, devices, and material presets stay in place. Duplicate names get a number added. Ruida and other non-GRBL devices keep their name and bed size; live laser control currently supports GRBL.
+
+On iPhone and iPad the file picker does not use an extension filter, because iOS greys out those custom types. SunBurn checks the file after you choose it.
+
 ## Run it locally
 
 Node 22 or newer.
@@ -101,7 +117,7 @@ Vector drawing, layers and cut settings, image modes, animated preview, material
 - Camera overlay in the Laser dock is a placeholder.
 - File → Print and File → Exit do nothing. Close the tab to leave.
 - Controllers other than GRBL (Ruida, galvo) are not implemented.
-- The device name in Device Settings is not saved.
+- Device Settings saves the device name. Imported LightBurn devices can be selected there.
 - Google sync is manual. There is no background refresh token, so each Save or Open asks Google if the session has expired.
 - Web Serial needs a secure page (localhost or HTTPS) and a click. It is not available in Firefox or Safari.
 - The marketing site and Flatpak packaging from OpenBurn are not part of this tree. Electron packaging scripts remain.
