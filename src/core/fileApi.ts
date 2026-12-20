@@ -1,9 +1,19 @@
+import {
+  assessPickedFile,
+  browserFileAccept,
+  isIosFilePicker,
+  shouldReadAsText,
+  type PickedKind,
+  type PickPurpose,
+} from './filePick';
+
 export interface PickedFile {
   name: string;
   path?: string;
   text?: string;
   bytes?: Uint8Array;
   dataUrl?: string;
+  mime?: string;
 }
 
 const MIME: Record<string, string> = {
@@ -30,7 +40,6 @@ export const PROJECT_OPEN_FILTERS = [
   { name: 'SunBurn Project', extensions: ['obrn', 'ovbrn'] },
 ];
 
-const TEXT_EXTENSIONS = new Set(['svg', 'dxf', 'json', 'obrn', 'ovbrn', 'lbrn', 'lbrn2']);
 export const LIGHTBURN_FILTER = [
   { name: 'LightBurn Project', extensions: ['lbrn2', 'lbrn'] },
 ];
@@ -43,37 +52,88 @@ export function isElectron(): boolean {
   return typeof window !== 'undefined' && !!window.openburn?.isElectron;
 }
 
-async function browserPick(accept: string): Promise<PickedFile | null> {
+export type PickOutcome =
+  | { ok: true; file: PickedFile; kind: PickedKind }
+  | { ok: false; message: string };
+
+function outcomeFor(purpose: PickPurpose, file: PickedFile): PickOutcome {
+  const verdict = assessPickedFile(purpose, file);
+  if (!verdict.ok) return verdict;
+  return { ok: true, file, kind: verdict.kind };
+}
+
+/**
+ * Browser file picker. iOS cannot map custom extensions such as `.lbrn` to a
+ * UTI, so an `accept` list greys those files out — on iOS the attribute is
+ * omitted and the file is checked after the user picks it.
+ *
+ * `click()` runs before this function returns. iOS drops a programmatic click
+ * that happens after an `await`, and it also ignores a click on an input that
+ * is not in the document. Callers have to invoke this directly from the tap.
+ * The File System Access API (`showOpenFilePicker`) is not used: iOS does not
+ * implement it.
+ */
+/** Resolves the picker that is currently open, so a second tap does not leak it. */
+let closeActivePick: ((result: PickOutcome | null) => void) | null = null;
+
+function browserPick(purpose: PickPurpose): Promise<PickOutcome | null> {
+  closeActivePick?.(null);
+
+  const input = document.createElement('input');
+  input.type = 'file';
+  const accept = browserFileAccept(purpose, isIosFilePicker());
+  if (accept) input.accept = accept;
+  // In the document and inside the viewport. display:none or a negative
+  // offset makes iOS ignore the programmatic click.
+  input.tabIndex = -1;
+  input.setAttribute('aria-hidden', 'true');
+  input.style.position = 'fixed';
+  input.style.left = '0';
+  input.style.top = '0';
+  input.style.width = '1px';
+  input.style.height = '1px';
+  input.style.opacity = '0.01';
+  document.body.appendChild(input);
+
   return new Promise((resolve) => {
-    const input = document.createElement('input');
-    input.type = 'file';
-    input.accept = accept;
-    input.onchange = async () => {
+    let settled = false;
+    const finish = (result: PickOutcome | null) => {
+      if (settled) return;
+      settled = true;
+      if (closeActivePick === finish) closeActivePick = null;
+      input.remove();
+      resolve(result);
+    };
+    closeActivePick = finish;
+
+    input.addEventListener('change', () => {
       const file = input.files?.[0];
       if (!file) {
-        resolve(null);
+        finish(null);
         return;
       }
-      const name = file.name;
-      const e = ext(name);
-      if (TEXT_EXTENSIONS.has(e)) {
-        resolve({ name, text: await file.text() });
-      } else {
-        const buf = await file.arrayBuffer();
-        const dataUrl = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result));
-          reader.onerror = () => reject(reader.error);
-          reader.readAsDataURL(file);
-        });
-        resolve({ name, bytes: new Uint8Array(buf), dataUrl });
-      }
-    };
+      void readBrowserFile(file)
+        .then((picked) => finish(outcomeFor(purpose, picked)))
+        .catch(() => finish({ ok: false, message: `Could not read "${file.name}".` }));
+    });
+    input.addEventListener('cancel', () => finish(null));
     input.click();
   });
 }
 
-export async function pickArtwork(): Promise<PickedFile | null> {
+async function readBrowserFile(file: File): Promise<PickedFile> {
+  const name = file.name;
+  const mime = file.type || '';
+  if (!shouldReadAsText(name, mime)) {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const type = mime || mimeForFile(name);
+    const dataUrl = await readAsDataUrl(bytes, type);
+    return { name, bytes, dataUrl, mime: type };
+  }
+  return { name, text: await file.text(), mime };
+}
+
+export async function pickArtwork(): Promise<PickOutcome | null> {
   if (isElectron()) {
     const api = window.openburn!;
     const path = await api.openFile(ARTWORK_FILTER);
@@ -81,16 +141,16 @@ export async function pickArtwork(): Promise<PickedFile | null> {
     const name = path.split(/[\\/]/).pop() ?? 'file';
     const e = ext(name);
     if (e === 'svg' || e === 'dxf') {
-      return { name, path, text: await api.readFile(path) };
+      return outcomeFor('artwork', { name, path, text: await api.readFile(path) });
     }
     const bin = await api.readBinary(path);
     const mime = mimeForFile(name);
-    return { name, path, dataUrl: `data:${mime};base64,${bin.data}` };
+    return outcomeFor('artwork', { name, path, mime, dataUrl: `data:${mime};base64,${bin.data}` });
   }
-  return browserPick('.svg,.dxf,.png,.jpg,.jpeg,.gif,.bmp,.webp');
+  return browserPick('artwork');
 }
 
-export async function pickProject(): Promise<PickedFile | null> {
+export async function pickProject(): Promise<PickOutcome | null> {
   if (isElectron()) {
     const api = window.openburn!;
     const path = await api.openFile([
@@ -99,9 +159,10 @@ export async function pickProject(): Promise<PickedFile | null> {
       { name: 'All Files', extensions: ['*'] },
     ]);
     if (!path) return null;
-    return { name: path.split(/[\\/]/).pop() ?? 'project.obrn', path, text: await api.readFile(path) };
+    const name = path.split(/[\\/]/).pop() ?? 'project.obrn';
+    return outcomeFor('project', { name, path, text: await api.readFile(path) });
   }
-  return browserPick('.obrn,.ovbrn,.json,.lbrn,.lbrn2');
+  return browserPick('project');
 }
 
 export async function saveProjectFile(

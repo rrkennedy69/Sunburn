@@ -22,9 +22,7 @@ export function MainToolbar() {
         icon="open"
         title="Open (Ctrl+O)"
         onClick={() => {
-          void requestDiscardConfirmation().then((ok) => {
-            if (ok) void ws?.openDocument();
-          });
+          void ws?.openDocument();
         }}
       />
       <ToolButton icon="save" title="Save (Ctrl+S)" onClick={() => void ws?.saveDocument()} />

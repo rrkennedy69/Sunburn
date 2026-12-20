@@ -33,9 +33,8 @@ export function WelcomeDialog({ onClose }: Props) {
   };
 
   const open = async () => {
-    if (!(await requestDiscardConfirmation())) return;
-    await ws?.openDocument();
-    onClose();
+    const opened = await ws?.openDocument();
+    if (opened) onClose();
   };
 
   const openRecent = async (filePath: string) => {
