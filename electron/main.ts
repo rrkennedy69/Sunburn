@@ -10,6 +10,7 @@ import {
   type MenuItemConstructorOptions,
 } from 'electron';
 import path from 'node:path';
+import { SerialPortBroker } from './serialPort';
 import fs from 'node:fs';
 import {
   checkForUpdates,
@@ -17,7 +18,25 @@ import {
   scheduleUpdateCheck,
 } from './updater';
 import { readClipboardPayload } from './clipboard';
+import { getSystemFonts, registerFontHandlers } from './fonts';
+import {
+  FONT_FALLBACK_ENV,
+  bundledFallbackFont,
+  countFcListFonts,
+  dirsContainFonts,
+  installFallbackFont,
+  shouldRelaunchWithFallback,
+  systemFontConfigDirs,
+} from './fontFallback';
 import { registerAutosaveHandlers } from './autosave';
+import {
+  grantPath,
+  isPathAllowed,
+  isWriteTargetAllowed,
+  promotePendingPath,
+  resetAllowedPaths,
+  type PathKind,
+} from './pathAllowList';
 import { registerRecentHandlers } from './recentFiles';
 import {
   MIN_WINDOW_HEIGHT,
@@ -33,6 +52,7 @@ const userDataOverride = process.env.OPENBURN_USER_DATA_DIR;
 if (userDataOverride) app.setPath('userData', path.resolve(userDataOverride));
 
 let mainWindow: BrowserWindow | null = null;
+const serialPorts = new SerialPortBroker();
 let windowStateTimer: NodeJS.Timeout | null = null;
 
 function persistWindowState(win: BrowserWindow): void {
@@ -105,6 +125,9 @@ function createWindow() {
     mainWindow.loadFile(path.join(__dirname, '../dist/index.html'));
   }
 
+  // A reloaded renderer starts without permissions again.
+  mainWindow.webContents.on('did-start-loading', () => resetAllowedPaths());
+
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
@@ -129,14 +152,16 @@ function createWindow() {
     }
   });
 
-  // Allow Web Serial access from the renderer (GRBL connection).
+  // Allow Web Serial access from the renderer (GRBL connection). Electron has
+  // no built-in port chooser, so the list goes to the renderer's dialog.
   const ses = mainWindow.webContents.session;
-  ses.on('select-serial-port', (event, portList, _webContents, callback) => {
+  ses.on('select-serial-port', (event, portList, webContents, callback) => {
     event.preventDefault();
-    // Prefer a USB/UART looking port; otherwise use the first one.
-    const port =
-      portList.find((p) => /usb|tty|acm|serial/i.test(p.portName ?? '')) ?? portList[0];
-    callback(port ? port.portId : '');
+    serialPorts.open(
+      portList,
+      (request) => webContents.send('serial:choose-port', request),
+      callback,
+    );
   });
   ses.setPermissionCheckHandler((_wc, permission) => permission === 'serial');
   ses.setDevicePermissionHandler((details) => details.deviceType === 'serial');
@@ -144,13 +169,19 @@ function createWindow() {
 
 // ---- IPC handlers ---------------------------------------------------------
 
+ipcMain.on('serial:port-chosen', (_e, requestId: number, portId: string | null) => {
+  serialPorts.resolve(requestId, portId);
+});
+
 ipcMain.handle('dialog:openFile', async (_e, filters) => {
   const result = await dialog.showOpenDialog(mainWindow!, {
     properties: ['openFile'],
     filters: filters ?? [{ name: 'All Files', extensions: ['*'] }],
   });
   if (result.canceled || result.filePaths.length === 0) return null;
-  return result.filePaths[0];
+  const [chosen] = result.filePaths;
+  grantPath(chosen, 'write'); // picking a file implies reading and later saving it
+  return chosen;
 });
 
 ipcMain.handle('dialog:saveFile', async (_e, options) => {
@@ -159,23 +190,96 @@ ipcMain.handle('dialog:saveFile', async (_e, options) => {
     filters: options?.filters ?? [{ name: 'SunBurn Project', extensions: ['obrn'] }],
   });
   if (result.canceled || !result.filePath) return null;
+  grantPath(result.filePath, 'write');
   return result.filePath;
 });
 
-ipcMain.handle('fs:readFile', async (_e, filePath, encoding = 'utf-8') => {
-  if (encoding === 'binary' || encoding === 'buffer') {
-    return fs.promises.readFile(filePath);
+/**
+ * Ask the renderer whether the user just approved opening `filePath` (a drop
+ * onto the canvas). The main process cannot see drag & drop, and the renderer
+ * is the untrusted side, but the only thing it can do with a "yes" is read a
+ * file the user physically dragged in; a wrong answer cannot reach anything
+ * else, because `fs:*` still checks the allow-list.
+ */
+const pendingApprovals = new Map<number, (approved: boolean) => void>();
+let approvalSeq = 0;
+
+function askRendererApproval(filePath: string): Promise<boolean> {
+  const win = mainWindow;
+  if (!win || win.isDestroyed()) return Promise.resolve(false);
+  const id = ++approvalSeq;
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      pendingApprovals.delete(id);
+      resolve(false);
+    }, 2000);
+    pendingApprovals.set(id, (approved) => {
+      clearTimeout(timer);
+      pendingApprovals.delete(id);
+      resolve(approved);
+    });
+    win.webContents.send('paths:confirm', id, filePath);
+  });
+}
+
+/**
+ * Drag & drop happens in the renderer, so it is the one telling us the user
+ * approved these paths. The grant is limited to files that exist and are not
+ * directories, and only allows reading them.
+ */
+ipcMain.handle('paths:approve', (_e, paths: unknown) => {
+  if (!Array.isArray(paths)) return;
+  for (const candidate of paths) {
+    if (typeof candidate !== 'string' || candidate.length === 0) continue;
+    try {
+      if (fs.statSync(candidate).isFile()) grantPath(candidate, 'read');
+    } catch {
+      /* a path that does not exist grants nothing */
+    }
   }
-  return fs.promises.readFile(filePath, encoding as BufferEncoding);
+});
+
+ipcMain.on('paths:confirm-result', (_e, id: number, approved: boolean) => {
+  pendingApprovals.get(id)?.(approved === true);
+});
+
+/**
+ * Resolve a path for `fs:*`: allowed outright, or confirmed by the renderer and
+ * then remembered so the rest of the workflow (Save, recent files) keeps working.
+ */
+async function resolvePath(filePath: unknown, kind: PathKind): Promise<string> {
+  const requested = typeof filePath === 'string' ? filePath : '';
+  if (kind === 'write' ? isWriteTargetAllowed(requested) : isPathAllowed(requested, kind)) {
+    return requested;
+  }
+  if (requested && (await askRendererApproval(requested))) {
+    grantPath(requested, kind);
+    return requested;
+  }
+  const error = new Error(`Access denied: ${requested || '(empty path)'} was not opened by the user`);
+  (error as NodeJS.ErrnoException).code = 'EACCES';
+  throw error;
+}
+
+ipcMain.handle('fs:readFile', async (_e, filePath, encoding = 'utf-8') => {
+  const allowed = await resolvePath(filePath, 'read');
+  if (encoding === 'binary' || encoding === 'buffer') {
+    return fs.promises.readFile(allowed);
+  }
+  return fs.promises.readFile(allowed, encoding as BufferEncoding);
 });
 
 ipcMain.handle('fs:writeFile', async (_e, filePath, content, encoding = 'utf-8') => {
-  await fs.promises.writeFile(filePath, content, encoding as BufferEncoding);
+  const allowed = await resolvePath(filePath, 'write');
+  await fs.promises.writeFile(allowed, content, encoding as BufferEncoding);
+  // A save target that did not exist is now a real file: remember it.
+  promotePendingPath(allowed);
   return true;
 });
 
 ipcMain.handle('fs:readBinary', async (_e, filePath) => {
-  const buf = await fs.promises.readFile(filePath);
+  const allowed = await resolvePath(filePath, 'read');
+  const buf = await fs.promises.readFile(allowed);
   return { data: buf.toString('base64'), mime: undefined };
 });
 
@@ -194,6 +298,8 @@ ipcMain.handle('app:readAsset', async (_e, relativePath) => {
   const buf = await fs.promises.readFile(full);
   return buf.toString('base64');
 });
+
+registerFontHandlers(ipcMain);
 
 function installApplicationMenu(): void {
   const isMac = process.platform === 'darwin';
@@ -240,17 +346,72 @@ function installApplicationMenu(): void {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
-app.whenReady().then(() => {
-  installApplicationMenu();
-  initUpdater();
-  registerAutosaveHandlers();
-  registerRecentHandlers();
-  createWindow();
-  scheduleUpdateCheck();
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+/**
+ * Give Chromium a font to boot with.
+ *
+ * Chromium reads fontconfig before any app code runs, so the bundled fallback
+ * cannot be injected into the current process: on Linux, when there is no font
+ * at all, the window is never created and Skia aborts the process. Instead we
+ * write a fontconfig that adds the bundled Inter and relaunch once with it
+ * (`fontFallback.ts`). Returns `false` when the relaunch was requested, so the
+ * caller stops starting the UI.
+ *
+ * Machines that have fonts skip all of this and keep their environment as-is.
+ */
+async function prepareStartupFonts(): Promise<boolean> {
+  const { fonts } = await getSystemFonts();
+  const listCount = fonts.length > 0 ? fonts.length : countFcListFonts() ?? 0;
+  const dirsWithFonts = dirsContainFonts(systemFontConfigDirs());
+  const markers = { retried: process.env[FONT_FALLBACK_ENV] === '1' };
+
+  if (!shouldRelaunchWithFallback(process.platform, listCount, dirsWithFonts, markers)) {
+    if (markers.retried) {
+      // The fallback boot did not help; say so instead of crashing silently.
+      dialog.showErrorBox(
+        'No fonts found',
+        'OpenBurn could not find any font on this system and cannot start.\n\n' +
+          'Install at least one font (for example the "fontconfig" package with a ' +
+          'base font set) and start OpenBurn again.',
+      );
+      return false;
+    }
+    return true;
+  }
+
+  const source = bundledFallbackFont(app.getAppPath());
+  if (!source) return true; // nothing to offer, let Chromium try anyway
+
+  const layout = installFallbackFont(source, app.getPath('temp'));
+  console.warn(
+    `[fonts] No system fonts found; relaunching with the bundled fallback (${layout.fontDir}).`,
+  );
+  // `relaunch` inherits `process.env`, so the variables go there.
+  process.env.FONTCONFIG_FILE = layout.configFile;
+  process.env[FONT_FALLBACK_ENV] = '1';
+  app.relaunch({ args: process.argv.slice(1) });
+  app.exit(0);
+  return false;
+}
+
+prepareStartupFonts()
+  .catch((err) => {
+    console.error('[fonts] Startup font check failed:', err);
+    return true; // never block startup on the check itself
+  })
+  .then((canStart) => {
+    if (!canStart) return;
+    app.whenReady().then(() => {
+      installApplicationMenu();
+      initUpdater();
+      registerAutosaveHandlers();
+      registerRecentHandlers();
+      createWindow();
+      scheduleUpdateCheck();
+      app.on('activate', () => {
+        if (BrowserWindow.getAllWindows().length === 0) createWindow();
+      });
+    });
   });
-});
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();

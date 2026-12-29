@@ -13,9 +13,10 @@ import {
 import { Workspace } from '@/ui/Workspace';
 import { RightDock } from '@/ui/panels/RightDock';
 import { StatusBar } from '@/ui/StatusBar';
-import { Modal, NumberField, UnitsContext, WorkspaceContext } from '@/ui/common';
+import { Modal, NumberField, OriginSelect, UnitsContext, WorkspaceContext } from '@/ui/common';
 import { PreviewDialog } from '@/ui/PreviewDialog';
 import { UpdateBanner, UpdateDialog } from '@/ui/UpdateDialog';
+import { SerialPortDialog } from '@/ui/SerialPortDialog';
 import { DiscardChangesDialog } from '@/ui/DiscardChangesDialog';
 import { RecoveryDialog } from '@/ui/RecoveryDialog';
 import { HomeScreen } from '@/ui/HomeScreen';
@@ -314,6 +315,7 @@ export default function App() {
           <StatusBar />
         </div>
 
+        <SerialPortDialog />
         {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
         {deviceOpen && <DeviceSettingsDialog onClose={() => setDeviceOpen(false)} />}
         {lightburnPreview && (
@@ -523,6 +525,20 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
         </select>
       </div>
       <div className="field-row">
+        <span className="field-label">Firmware</span>
+        <select
+          className="input"
+          value={state.device.firmware}
+          onChange={(e) =>
+            store.updateDevice({ firmware: e.target.value as 'auto' | 'grbl' | 'xtool' })
+          }
+        >
+          <option value="auto">Auto-detect</option>
+          <option value="grbl">GRBL</option>
+          <option value="xtool">xTool (D1 and similar)</option>
+        </select>
+      </div>
+      <div className="field-row">
         <span className="field-label">Max S</span>
         <input
           className="input narrow"
@@ -556,16 +572,10 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
       </div>
       <div className="field-row">
         <span className="field-label">Origin</span>
-        <select
-          className="input"
+        <OriginSelect
           value={state.device.origin}
-          onChange={(e) =>
-            store.updateDevice({ origin: e.target.value as 'bottom-left' | 'top-left' })
-          }
-        >
-          <option value="bottom-left">Bottom-left (typical GRBL)</option>
-          <option value="top-left">Top-left</option>
-        </select>
+          onChange={(origin) => store.updateDevice({ origin })}
+        />
       </div>
       <label className="checkbox" style={{ marginTop: 6 }}>
         <input
@@ -766,8 +776,8 @@ function DeviceSettingsDialog({ onClose }: { onClose: () => void }) {
         </>
       )}
       <p className="hint" style={{ marginTop: 12 }}>
-        Serial communication uses the Web Serial API. In the desktop build, choose a port in the
-        Laser panel to grant access; the simulator lets you try job streaming without hardware.
+        Serial communication uses the Web Serial API. In the desktop build, Connect in the Laser
+        panel lists the available ports; the simulator lets you try job streaming without hardware.
       </p>
     </Modal>
   );

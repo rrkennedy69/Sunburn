@@ -4,6 +4,17 @@ Esta guía cubre el flujo completo: diseñar, asignar capas, previsualizar, cali
 
 > Atajos completos en el [README](../README.md#️-atajos-principales).
 
+## Requisitos del sistema
+
+- **Al menos una fuente instalada.** Chromium (el motor de Electron) necesita
+  una fuente para abrir la ventana. Si no encuentra ninguna, antes cerraba el
+  proceso de golpe; ahora OpenBurn lo detecta y **se reinicia una vez** usando la
+  Inter que lleva incluida, y después ofrece el aviso *No fonts found* si eso
+  tampoco basta. En Linux, instalar `fontconfig` con un juego básico de fuentes
+  (p. ej. `dejavu-sans-fonts` o `google-noto-sans-fonts`) evita el reinicio
+  extra. El arreglo deja sus ficheros en `$TMPDIR/openburn-fonts` y
+  `$TMPDIR/openburn-fontconfig.conf`; se pueden borrar en cualquier momento.
+
 ---
 
 ## 1. Workspace
@@ -55,7 +66,7 @@ Esta guía cubre el flujo completo: diseñar, asignar capas, previsualizar, cali
   - **Intersections**: cruces entre los bordes de las formas.
   - **Capture**: radio en píxeles de pantalla (constante con el zoom, como LightBurn).
   - El radio y las opciones se guardan entre sesiones (`openburn.snap`).
-- **Texto a contornos**: *Tools → Convert to Path* sobre un texto. Usa la fuente Inter incluida; si el texto usaba otra familia, la barra de estado lo indica.
+- **Texto a contornos**: *Tools → Convert to Path* sobre un texto. Usa la fuente que tenga el objeto si está instalada en el sistema; si no, cae a la Inter incluida y la barra de estado lo indica.
 - **Tabs**: *Tools → Add Tabs…* deja huecos en el contorno para que la pieza no se suelte. Usa modo **Line**.
 
 ---
@@ -84,22 +95,39 @@ Cada color de la paleta es una capa (C00, C01, …).
 ## 4. Preview y GCode
 
 - **Preview** (`Alt+P`) abre la simulación: trayectorias por capa, recorridos, cabeza láser, tiempo estimado y longitud de corte.
+- Las **imágenes en modo Image** se muestran como una **textura raster** que representa exactamente lo que quema el láser (potencia por punto, incluido el dithering), revelada fila a fila a medida que avanza la animación; antes de grabarse se insinúa atenuada para ubicar la imagen en la cama. El zoom mantiene los trazos vectoriales nítidos y las imágenes se pixelan de forma natural, como LightBurn.
 - Controles: play/pausa, scrub, velocidad (1×–60×), mostrar *travel*. Con **Travel** activo se dibuja el recorrido completo de la máquina entre cortes y la cabeza lo recorre durante la animación, igual que en LightBurn.
 - **Send to laser** envía el plan si hay una máquina conectada.
 - *File → Export GCode…* (`Ctrl+E`) guarda un `.nc`.
 - **Optimization Settings** (botón en *Cuts / Layers* o en el panel *Laser*): activa/desactiva el planificador y ajusta **Order by** (Layer/Group/Priority), **Direction order**, corte de formas interiores primero, reducción de viajes, dirección y cambios de dirección, mejor punto de inicio, esquinas preferidas y eliminación de líneas solapadas.
 
-> El GCode usa `G21/G90`, `M3`/`M4`, `M5` entre desplazamientos y `M2` al final. El origen (bottom-left/top-left) se configura en *Settings → Machine*.
+> El GCode usa `G21/G90`, `M3`/`M4`, `M5` entre desplazamientos y `M2` al final. El origen (cualquiera de las cuatro esquinas de la cama: bottom-left, top-left, bottom-right, top-right) se elige en *Settings → Machine → Origin*.
 
 ---
 
 ## 5. Conectar una máquina GRBL
 
 1. Panel **Laser** → **Port**:
-   - **Ask on connect…**: pide permiso Web Serial y abre el puerto.
+   - **Ask on connect…**: al conectar, la app de escritorio muestra los puertos
+     serie reales (`/dev/ttyUSB0`, `COM3`, `/dev/cu.usbserial-…`) con el puerto USB
+     preseleccionado y descrito por su chip (p. ej. `CH340 USB serial (QinHeng) ·
+     1a86:7523`). Los puertos integrados de la placa base (`/dev/ttyS0`–`ttyS31`)
+     se ocultan tras **Show N built-in ports**: casi nunca son un láser.
    - **Simulator (demo)**: no requiere hardware; simula estados, oks y tiempos.
-2. Pulsa **Connect**.
+   - Los puertos ya autorizados aparecen en la lista con su nombre.
+2. Pulsa **Connect**. El panel muestra el puerto conectado; **Disconnect** lo
+   libera para que otra aplicación pueda usarlo.
 3. Verás estado (`Idle`, `Run`, `Hold`, `Alarm`), `MPos`, feed y spindle.
+
+#### Firmware
+**Settings → Machine (GRBL) → Firmware** elige el dialecto del controlador:
+
+- **Auto-detect** (por defecto): al conectar envía `$I`. Si responde `[XTool …]`
+  usa el juego de comandos xTool; si responde `[VER:…]`, no responde o la placa se
+  reinicia al abrir el puerto, se comporta como GRBL estándar.
+- **GRBL**: comportamiento GRBL de siempre, sin enviar `$I`.
+- **xTool (D1 and similar)**: fuerza el dialecto xTool. Para el xTool D1 usa
+  **Baud 230400**.
 
 ### Trabajo
 - **Frame**: mueve el cabezal alrededor de la selección (láser apagado, `S0`).
@@ -110,6 +138,8 @@ Cada color de la paleta es una capa (C00, C01, …).
 
 ### Move
 - Jog por pasos (`$J`), **Home** (`$H`), **Unlock** (`$X`), **Origin** (`G10 L20 P1 X0 Y0`).
+- En máquinas xTool el jog se envía como `G91` / `G1 … S0` / `G90` / `M2`, porque
+  ese firmware ignora `$J` y solo ejecuta el movimiento al recibir `M2`.
 - Ajusta **Step** y **Feed**.
 
 ### Consola y macros
@@ -227,7 +257,8 @@ Para grabar una imagen, la capa debe estar en modo **Image**, con intervalo/pote
 
 ### Abrir un proyecto
 - *File → Open LightBurn Project…* o *File → Open…* con un `.lbrn`/`.lbrn2`.
-- Se importan capas, geometría, texto con contornos de respaldo, bitmaps y ajustes de corte.
+- Se importan capas, geometría, texto editable, bitmaps y ajustes de corte.
+- El texto se importa como **objeto de texto editable**: doble clic sobre él y escribe. La fuente, el tamaño y la alineación salen del archivo; si la fuente no está instalada, la vista previa usa Inter y la barra de estado lo avisa.
 - La vista se ajusta al contenido; el nombre del archivo se usa como nombre del documento.
 
 ### Exportar
@@ -252,7 +283,7 @@ Detalles técnicos y limitaciones: [FILE-FORMATS.md](FILE-FORMATS.md).
 - Las **imágenes** pegadas o importadas van a una capa en modo **Image** (se reutiliza una existente o se crea `C00`, `C01`…), como LightBurn; de ese modo aparecen en la Preview y se graban sin cambiar la capa a mano.
 - Los SVG pegados/importados se convierten a **solo trazo** (se descarta el relleno original) y se colorean con la capa activa, como el modo *Line* de LightBurn.
 - El tamaño físico se respeta: un objeto de 50 mm en Inkscape se pega midiendo 50 mm (se normalizan las unidades `mm`/`cm`/`in`/`pt`, también en el atributo `style`). La barra de estado muestra el tamaño importado.
-- El **texto se traza automáticamente** al generar Preview/GCode (con la fuente Inter incluida); no hace falta convertir a trazado.
+- El **texto se traza automáticamente** al generar Preview/GCode con la fuente instalada; si el sistema no la tiene, usa la Inter incluida y avisa. No hace falta convertir a trazado.
 - En modo **Fill** se respetan los agujeros de las letras y de cualquier vector (regla *even-odd*): se rellena la silueta y queda en blanco el interior de "e", "o", "a", etc. Un path con subpaths anidados (un rectángulo con vectores dentro) se rellena alternando exterior/interior, igual que en LightBurn.
 - Si hay formas en el portapapeles interno y quieres pegar lo del sistema, usa **`Ctrl+Shift+V`**, **Edit → Paste from Clipboard** o el menú contextual → *Paste from clipboard*.
 - **Todos los "Paste" se comportan igual**: si el portapapeles interno tiene contenido lo pegan; si está vacío, leen el portapapeles del sistema. Esto aplica a `Ctrl+V`, el botón de la barra, **Edit → Paste / Paste in Place** y el menú contextual del lienzo.

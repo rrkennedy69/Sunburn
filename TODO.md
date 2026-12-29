@@ -1,6 +1,6 @@
 # OpenBurn — TODO & Roadmap
 
-Estado actual: **v0.11.0**. Esta lista se actualiza con cada bloque de trabajo.
+Estado actual: **v0.11.1**. Esta lista se actualiza con cada bloque de trabajo.
 
 > 🟡 = funcionalidad presente pero **parcial**; el checkbox marca el estado real
 > (`[ ]` = solo existe la base, falta la paridad con LightBurn).
@@ -23,6 +23,8 @@ Estado actual: **v0.11.0**. Esta lista se actualiza con cada bloque de trabajo.
 - [x] Fill por scanlines con overscan
 - [x] Raster con potencia variable/dithering
 - [x] Ventana Preview animada con estadísticas
+- [x] Preview **vectorial** (SVG con `viewBox` en mm, zoom sin pérdida): cama, rejilla, travel, toolpaths y grabado de imágenes desde sus scanlines, tonado por potencia — `src/ui/previewPaths.ts`
+- [x] Grabado de imágenes como **textura raster** reconstruida desde `powers[]` (`src/gcode/rasterTexture.ts`), revelada fila a fila y fiel al dithering/modos continuos
 - [x] Export GCode `.nc`
 - [x] Control GRBL por Web Serial + simulador
 - [x] Streaming con control de flujo; Frame/Start/Pause/Stop
@@ -83,6 +85,74 @@ máquina/taller**, hardware (rotary/cámaras/DSP) cuando haya máquinas para pro
 y P6b (varios documentos) cuando el store pase a multi-documento. Detalle en
 [TODO.md](TODO.md#-paridad-con-lightburn-feature-parity).
 
+> ⚠️ **Antes de la próxima release:** la deuda viva está en
+> [🔐 Seguridad](#-seguridad-y-hardening) (`sandbox`, CSP) y en el
+> [🔁 Circuito de release](#-circuito-de-release). Lo que bloqueaba 0.11.1
+> (arranque sin fuentes, `fs:*`, `.ttc`, script del Flatpak y gate del tag) ya
+> está resuelto.
+
+### 🖥️ Arranque sin fuentes del sistema ✅
+
+**Resuelto.** En sistemas sin ninguna fuente, Chromium abortaba en
+`SkFontMgr_FontConfigInterface` (`FATAL: Not implemented`) antes de crear la
+ventana. Como lee `fontconfig` antes de ejecutar cualquier JS de la app, no se
+puede arreglar en el mismo arranque: `electron/fontFallback.ts` detecta el caso
+(`fc-list` + los `<dir>` del `fonts.conf` del sistema), escribe un `fontconfig`
+que añade la Inter incluida y **reinicia una vez** con `FONTCONFIG_FILE`
+apuntando a él. Si el reinicio tampoco encuentra fuentes, sale un diálogo
+*No fonts found* en vez de un SIGTRAP. Las máquinas con fuentes no se tocan.
+
+- [x] Detectarlo antes de crear la ventana y relanzar con la fuente incluida
+- [x] Aviso claro (`No fonts found`) si el fallback no basta
+- [x] Tests unitarios de la detección y del `fontconfig` generado
+- [x] E2E `e2e/startup-fonts.spec.ts`: el primer arranque deja el fallback y el
+  proceso relanzado **no** emite el `FATAL` de Skia
+- [x] Documentado en `docs/USAGE.md` (requisitos)
+- [ ] Verificar el diálogo *No fonts found* de forma automatizada (hoy depende de
+  un entorno sin fuentes ni Inter empaquetada)
+
+### 🔤 Soporte de colecciones de fuentes (`.ttc`) ✅
+
+**Resuelto.** `opentype.js` rechaza la firma `ttcf`, así que las colecciones
+(`.ttc`/`.otc`, donde van Arial y Times New Roman en Windows/macOS) no aparecían
+en el selector. `electron/fontCollection.ts` las abre: reubica los directorios de
+cada cara y copia sus tablas con offsets absolutos, y `expandCollections` lista
+una entrada por cara como `ruta#índice`, que `fonts:read` extrae bajo demanda
+con la misma allow-list.
+
+- [x] Parsear la colección y listar cada cara con su familia y estilo reales
+  (`readNames` lee la tabla `name` sin parsear contornos, así que también
+  funciona con CFF2, que `opentype.js` no soporta)
+- [x] Leer una cara concreta desde el renderer (`path#index`)
+- [x] Fuentes variables: se detecta el eje `wght` (`fvar`) y la cara se lista como
+  regular y bold cuando su rango llega a 600
+- [ ] Instanciar el peso pedido de una fuente variable: `opentype.js` 1.3 no
+  implementa `getVariation`, así que una variable se contornea con su instancia
+  por defecto (el peso correcto exige actualizar la dependencia)
+- [x] Tests con fuentes reales generadas por `opentype.js` y empaquetadas en un
+  `.ttc` (`electron/fontCollection.test.ts`) y e2e del IPC en
+  `e2e/system-fonts.spec.ts`
+
+### 🔁 Circuito de release
+
+Lecciones del release de 0.11.1 (el primer intento falló y hubo que mover la
+etiqueta):
+
+- [x] Un fallo de test dependía de las fuentes instaladas en el runner de CI.
+  `registerFontHandlers` acepta la fuente de datos y `listSystemFonts` acepta el
+  ejecutor de `fc-list`, así que el escaneo de Linux se prueba con una salida
+  fija. Barrido del resto: el updater mockea `electron-updater`/`codesign` y
+  fuerza `process.platform`; `pathAllowList` y `fontFallback` usan directorios
+  temporales; ningún test hace red ni depende del reloj.
+- [x] El gate de release valida CI sobre el commit del tag (`workflow_call` con
+  `commit: github.sha` y checkout de esa referencia).
+- [x] `docs/DEVELOPMENT.md` documenta cómo re-taggear un release fallido.
+
+### 📦 Empaquetado local (Flatpak)
+
+- [x] `scripts/flatpak-local.sh` deriva el tag de `package.json` (el bloque `git`
+  del manifiesto se sustituye por el `dir` del worktree con una regex).
+
 ### 🚀 Auto-update (prioridad máxima)
 - [x] `electron-updater` en el proceso principal, con eventos main → preload → renderer
 - [x] Comprobación en segundo plano al arrancar (5 s) y manual desde **Help → Check for Updates…**
@@ -93,7 +163,7 @@ y P6b (varios documentos) cuando el store pase a multi-documento. Detalle en
 - [x] Auto-update de macOS: sin firma, `electron/updater.ts` reporta `disabled` con explicación (detección con `codesign`) en vez de error
 - [x] Gate de release sobre CI verde (`release.yml` reutiliza el workflow de CI)
 - [ ] Canales beta/stable y rollback de versiones
-- [x] Repin del Flatpak a la última release (manifest apuntando a `v0.11.0`); seguimiento de Flathub pendiente
+- [x] Repin del Flatpak a la última release (manifest apuntando a `v0.11.1`); seguimiento de Flathub pendiente
 - [x] Regenerar `flatpak/node-sources.json` para v0.8.1 (nuevas deps: `electron-updater`, `vitest`, `playwright`, `jsdom`…) con `flatpak-node-generator`; CI valida la cobertura con `npm run check:flatpak-sources`
 
 ### 🌐 Web pública
@@ -118,11 +188,12 @@ Política, plantillas y cómo mockear los límites: [AGENTS.md](AGENTS.md).
 - [x] Tests de P6: `windowState`, `storage`, `autosave`, `recentFiles`, `HistoryBuffer`, `dropRouting`, diálogos de bienvenida/recuperación/descarte y e2e de recuperación tras crash, drag & drop, recientes y tamaño de ventana
 - [x] Procedimiento estándar documentado en `AGENTS.md`
 - [x] `workspace/nodes`, `workspace/snap`, `state/snapSettings` y `ui/StatusBar` (snap)
-- [ ] Ampliar cobertura: round-trip `io/lightburn`, `core/serialize`, `geometry/offset`, `serial/grbl` y simulador
+- [x] Ampliar cobertura: round-trip `io/lightburn`, `core/serialize`, `geometry/offset`, `serial/grbl` y simulador (`src/io/lightburn.test.ts` con fixtures de texto; resto pendiente)
 - [x] E2E de edición de nodos y snapping (`e2e/nodes-snap.spec.ts`)
 - [x] Ciclo de desarrollo headless (`dev:build`, `test:e2e:fast`, `test:e2e:watch`); el Flatpak se verifica con `flatpak info` sin abrir la app
 - [ ] `WorkspaceController.test.ts` con un `Canvas` falso para cubrir nodos/snapping sin Electron
 - [ ] E2E de flujos completos: dibujar/transformar, import/export `.obrn`/`.lbrn2`, preview y job en el simulador
+- [ ] Captura e2e de la Preview con una **imagen raster real** (dither + grayscale): la demo actual (`e2e/demo.ts`) usa solo vectores; el motor de textura (`rasterTexture`) está cubierto por tests unitarios, pero falta el smoke visual del `<image>` en Playwright
 - [ ] Umbral de cobertura mínimo en CI (p. ej. 60 % en `src/core` y `src/gcode`)
 - [ ] Linter + formateo (ESLint + Prettier) y pre-commit hook
 - [ ] Dependabot/renovate + `npm audit` en CI
@@ -154,6 +225,8 @@ Política, plantillas y cómo mockear los límites: [AGENTS.md](AGENTS.md).
 - [ ] Galvo / EZCad (BSLFiber)
 - [ ] Repeat marking / array desde la UI del láser
 - [x] Estimación de tiempo con aceleraciones
+- [x] Firmware xTool (D1): detección con `$I`, jog con `M2` y sondeo `?\n`
+- [ ] xTool: verificar Pause/Stop, progreso y trabajos largos en hardware real
 
 ### Producto
 - [ ] Empaquetado firmado (AppImage/NSIS/DMG)
@@ -166,7 +239,8 @@ Política, plantillas y cómo mockear los límites: [AGENTS.md](AGENTS.md).
 ### 🔐 Seguridad y hardening
 - [ ] Habilitar `sandbox: true` en `BrowserWindow` (hoy `false`)
 - [ ] Endurecer CSP: quitar `script-src 'unsafe-inline'`
-- [ ] 🟡 Restringir los handlers `fs:readFile`/`fs:writeFile`/`readBinary` a rutas elegidas por el usuario (hoy aceptan cualquier ruta)
+- [x] Restringir los handlers `fs:readFile`/`fs:writeFile`/`readBinary` a rutas
+  elegidas por el usuario (`electron/pathAllowList.ts`, e2e `file-access`).
 - [ ] `SECURITY.md` con política de reporte y respuesta
 - [ ] Auditoría de dependencias en CI
 
@@ -178,13 +252,15 @@ y solo falta completar la paridad.
 
 #### P1 — Editor (lo que se nota en los primeros 5 minutos)
 - [x] **Edición de nodos completa**: añadir (doble clic en el segmento) y eliminar nodos, convertir recta ↔ curva, asas de Bézier con nodos *corner / smooth / symmetric* y `Shift+Alt` para independizarlas — `src/workspace/nodes.ts`
+- [x] **Importar el texto de LightBurn como texto editable** (`Str`/`H`/`Font`/`Ah`/`Av` → `Textbox`; los contornos de `BackupPath` quedan como respaldo) — GitHub #1, fixture `sveca2-slovenski.lbrn2`
 - [x] **Snapping**: rejilla, vértices, centros, puntos medios e intersecciones, con radio en píxeles, guías al mover y opciones en la barra de estado — `src/workspace/snap.ts`
 - [ ] **Guías inteligentes** (líneas de alineación al mover) y **guías arrastrables** desde las reglas — ver bloque *Siguiente update*
 - [x] **Reglas reales** en los bordes del viewport, con marcador del puntero y medida de distancias durante el movimiento (`src/workspace/ruler.ts`, `src/workspace/measure.ts`)
 - [x] **Campos numéricos de forma**: posición, tamaño y ángulo del bounding box con candado de proporción (también en el arrastre de esquinas)
 - [x] **Alineación de texto** horizontal (izquierda / centro / derecha) en la barra de texto y en *Tools*, incluida la exportación a contornos
-- [ ] **Alineación vertical de texto** (arriba / centro / abajo) y conservarla al importar/exportar `.lbrn2`
-- [ ] **Selector de fuentes** del sistema + **texto sobre trazado** — hoy solo Inter (`src/text/outline.ts` mapea todo a Inter)
+- [x] **Alineación vertical de texto** (arriba / centro / abajo) al importar `.lbrn2` (`Av` → `originY`); falta exponerla en la barra de texto
+- [x] **Selector de fuentes** del sistema (`fonts:list` + `fonts:read` con allow-list) y **texto con fuentes instaladas** en Preview/GCode/export; fallback a Inter con aviso — `electron/fonts.ts`, `src/text/outline.ts`
+- [ ] **Texto sobre trazado**
 - [ ] **Biblioteca de formas** (engranaje, espiral, caja, teselaciones, formas paramétricas)
 - [ ] Herramienta de **medida** ampliada: ángulo, radio, longitud de trazado
 - [ ] **Escalar a tamaño físico exacto** con un solo dato (p. ej. "make it 90 mm")
@@ -209,7 +285,7 @@ falta migrar documentos ni preferencias guardadas.
 | **Previsualización del tipo de nodo** | `NodeType` cerrado a 3 valores | Si se necesita un cuarto tipo (p. ej. `cusp`) se añade a la unión, no a la estructura del nodo. |
 
 #### P2 — Cortes y capas (lo que convierte migrar desde LightBurn)
-- [ ] **Start From** (Absolute / Current Position / User Origin) — hoy solo hay `origin` de cama (bottom-left/top-left)
+- [x] **Start From** parcial: origen de cama en cualquiera de las cuatro esquinas (bottom-left / top-left / bottom-right / top-right) con espejo de X/Y en el GCode — GitHub #5. Falta *Current Position* y *User Origin*.
 - [ ] **Job origin** con anillo visual de origen de usuario en el lienzo
 - [ ] **Fire immediately** y velocidad de disparo por capa
 - [ ] **Velocidad/potencia por objeto** visible y editable en la tabla Cuts/Layers
@@ -280,12 +356,12 @@ consumo de memoria.
 - La compatibilidad LightBurn está validada por round-trip contra archivos reales; **aún no se probó abriendo un `.lbrn2` exportado en LightBurn 2.x** en una máquina con LightBurn instalado.
 - Los colores de capa exportados dependen del índice de paleta de LightBurn.
 - Los grupos se aplanan y los overrides por objeto se convierten en ajustes de capa.
-- Texto sin `BackupPath` al importar se aproxima con un `Textbox` (tamaño/fuente pueden diferir).
+- Texto importado de LightBurn ya es editable (GitHub #1); las fuentes no instaladas se dibujan con Inter al previsualizar.
 - Imágenes rotadas se exportan sin rotación.
 - Trace limitado a 700 px de lado mayor.
 - El raster de GCode se limita a 360 muestras por eje y muestrea la imagen por tiles (máx. 1600 px de lado).
 - Rotary, cámaras, Print & Cut y DSP están pendientes.
-- El puerto serie en Electron auto-selecciona el primer dispositivo (mejorable con un selector nativo).
+- xTool D1: solo se validó conexión y jog en hardware (fw 40.30.002.01). El firmware ejecuta el movimiento al recibir `M2`, así que el progreso del trabajo puede adelantarse al láser, y no se verificó si respeta `!`, `~` y `Ctrl+X` (Pause/Stop).
 
 ---
 
@@ -295,7 +371,29 @@ consumo de memoria.
 - Comparador de trabajos y versionado del diseño (undo persistente entre sesiones).
 - Exportación directa a `.lbrn2` con subcapas y colores exactos.
 - REST API / CLI para automatización.
-- Web Worker para la generación de GCode (el raster grande bloquea la UI).
+- ❌ **Web Worker para la generación de GCode** — medido y descartado por ahora.
+  `BENCH=1 npx vitest run --project jsdom src/gcode/job.bench.test.ts` en un
+  Ryzen 12 hilos: **200 rellenos → 1275 ms**, de los cuales el planificador son
+  **175 ms** y Paper.js **1100 ms** (`getIntersections` 722 ms + importar el SVG
+  de cada objeto 350 ms). Un trabajador resuelve como mucho los 175 ms y además
+  obliga a portar Fabric y Paper, que necesitan canvas: el coste supera la
+  ganancia. Las dos vías que sí atacan el 86 % restante quedan abiertas:
+  - [ ] **Sacar las formas simples de Paper**: el relleno de un `Rect`/`Ellipse`
+    es analítico (scanlines contra la caja o el círculo), sin `importSVG` ni
+    `getIntersections`.
+  - [ ] **Cachear contornos** por objeto hasta que cambie su geometría, para que
+    reabrir la Preview no repita el trabajo.
+  Vuelve a medir el benchmark después de cualquiera de las dos.
 - Raster progresivo/streaming para levantar el límite de 360 muestras por eje.
 - Sitio de documentación con buscador (hoy todo vive en `docs/`).
 - Plantillas de issue/PR, `CODE_OF_CONDUCT.md`, etiquetas `good first issue`.
+
+### Serie / firmware (tras los PRs #3 y #4)
+- [x] Selector de puerto serie real en escritorio (`SerialPortDialog` + `electron/serialPort.ts`).
+- [ ] E2E del diálogo de puerto: el proceso principal simula `select-serial-port` y se
+  comprueba que el diálogo elige el USB y no `ttyS0` (hoy solo hay tests unitarios y de
+  componente).
+- [ ] Verificar Pause/Stop (`!`, `~`, `Ctrl+X`) y el progreso del job en un xTool real;
+  hoy el firmware solo mueve al recibir `M2`.
+- [x] Revisar que `openburn.device` antiguo sin `firmware` arranca en `auto` (el spread
+  de `loadDevice` lo cubre, y `src/state/store.test.ts` tiene un test explícito de migración).

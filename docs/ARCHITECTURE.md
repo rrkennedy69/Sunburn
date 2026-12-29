@@ -131,11 +131,14 @@ GCode + estadísticas (tiempo, distancia, bounds)
 ```
 
 - **Preview** consume el mismo `JobPlan`, por lo que trayectorias y tiempos coinciden con el envío.
-  Se dibuja con Canvas 2D en capas: fondo cacheado en coordenadas de mundo (se
-  recompone al hacer pan/zoom), trazos vectoriales ya grabados y filas raster
-  ya reveladas en canvas persistentes, y el índice de filas raster
-  (`src/ui/previewRaster.ts`) resuelve por búsqueda binaria qué fila está
-  activa. Cada frame solo añade lo nuevo.
+  Se dibuja con un único `<svg viewBox>` en milímetros: el zoom/pan cambian el
+  `viewBox` (los trazos se reescalan geómetras, nunca se pixelan) y el grabado
+  de imágenes se reconstruye como una **textura raster** (`src/gcode/rasterTexture.ts`)
+  que muestra la imagen tal como la quema el láser, no como líneas de 1 px.
+  El motor rebobina los `powers[]` de cada scanline con la misma regla que el
+  G-code (`powerForMove`) y lo ancla a la cama vía `<image>`; el playhead revela
+  la textura fila a fila. Los trazos vectoriales se pintan como `<path>` por
+  encima.
 - Los segmentos raster llevan `powers[]` y emiten `G1 X Y S…` para variar potencia punto a punto.
 - El kerf se aplica al contorno antes de cerrarlo; los offsets que colapsan se descartan.
 - Con `zAxisEnabled`, cada cambio de `zOffset` emite un `G1 Z…` con el feed configurado y el job vuelve a `Z0` al terminar.
@@ -156,9 +159,15 @@ UI (Laser/Move/Console)
 ```
 
 - `machine` mantiene estado observable: conexión, `MPos`, feed, spindle, trabajo, progreso y logs.
-- Polling de estado cada 250 ms (`?`).
-- Pausa/resume con `!`/`~`; stop con feed hold + soft reset (`Ctrl+X`).
-- En Electron, el proceso principal concede permisos Web Serial y selecciona el puerto.
+- Polling de estado cada 250 ms (`?`); en xTool es `?\n` y se pausa durante
+  trabajos porque cada respuesta añade un `ok` que descontaría líneas.
+- Pausa/resume con `!`/`~`; stop con feed hold + soft reset (`Ctrl+X`). En xTool
+  el firmware solo mueve al recibir `M2`, así que ningún trabajo nuevo debe
+  asumir que el progreso coincide con el cabezal (ver `TODO.md`).
+- En Electron, el proceso principal concede permisos Web Serial y reenvía la lista de
+  puertos (`select-serial-port`) al renderer por IPC (`serial:choose-port`); el
+  diálogo `SerialPortDialog` responde con `serial:port-chosen`. La lógica de
+  recomendación (USB primero, nunca `ttyS*`) está en `electron/serialPort.ts`.
 
 ---
 
@@ -188,7 +197,9 @@ src/ui/UpdateDialog.tsx      banner de progreso + diálogo "Restart & install"
 
 ## 7. Texto e imágenes
 
-- **Texto a contornos**: opentype.js carga Inter (fetch en dev, IPC en producción), reconstruye líneas/alineación/rotación con la matriz de Fabric y devuelve un `pathData` en escena.
+- **Texto a contornos**: opentype.js resuelve la familia del objeto contra el índice de fuentes del sistema (`electron/fonts.ts` → `fonts:list`, `fs`/`fc-list`), la carga por IPC con allow-list (`fonts:read`) y reconstruye líneas/alineación/rotación con la matriz de Fabric. Si la familia no está instalada, usa la Inter incluida (`public/fonts/`) y marca `font.substituted` para que el llamador avise.
+- **Coste de construir el job**: `src/gcode/job.bench.test.ts` (opt-in con `BENCH=1`) mide lo que cuesta el Preview/GCode. Con 200 rellenos son ~1,3 s, de los que **~1,1 s son Paper.js** (`getIntersections` de cada scanline y el `importSVG` de cada objeto) y solo **~0,18 s** el planificador. Por eso no hay Web Worker: atacar el 86 % de Paper (relleno analítico de formas simples y caché de contornos) vale más que mover el planificador a otro hilo.
+- **Arranque sin fuentes**: Chromium lee `fontconfig` antes de ejecutar cualquier JS de la app, así que el fallback no puede aplicarse en el mismo proceso. `electron/fontFallback.ts` detecta que no hay ninguna fuente (`fc-list` y los `<dir>` del `fonts.conf`), escribe un `fontconfig` que añade la Inter incluida con su propio `cachedir` y el proceso principal **se relanza una vez** con `FONTCONFIG_FILE` apuntando a él (marcador `OPENBURN_FONT_FALLBACK` para no entrar en bucle). Si el segundo arranque tampoco ve fuentes, sale el diálogo *No fonts found*.
 - **Adjust Image**: `applyImageAdjust` se comparte entre el rasterizador y la previsualización para que el resultado sea idéntico.
 - **Trace Image**: se dibuja la imagen a ≤700 px, se cuantiza (mono/color) y se pasa a ImageTracer; el SVG resultante se importa con Fabric y se ajusta al rectángulo original.
 
