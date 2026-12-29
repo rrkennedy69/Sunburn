@@ -3,7 +3,7 @@ import { store, useAppState } from '@/state/store';
 import { requestDiscardConfirmation } from '@/state/discardGuard';
 import { incomingKind, shouldReadAsText } from '@/core/filePick';
 import { mimeForFile, readAsDataUrl } from '@/core/fileApi';
-import { mmToDisplay } from '@/core/units';
+import { formatSize, mmToDisplay } from '@/core/units';
 import type { Units } from '@/types/document';
 import { WorkspaceController } from '@/workspace/WorkspaceController';
 import { Icon } from './icons';
@@ -240,7 +240,7 @@ export function Workspace({ onReady }: Props) {
       >
         <Icon name="grid" size={12} />
         <span>
-          {state.doc.bed.width} × {state.doc.bed.height} {state.doc.units}
+          {formatSize(state.doc.bed, state.doc.units)}
         </span>
       </div>
     </div>

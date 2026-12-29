@@ -1,4 +1,5 @@
 import type { ParsedDevice } from './types';
+import type { BedOrigin } from '@/gcode/types';
 import { asBoolean, asNumber, asRecord, asString, newId, parseJsonObject } from './text';
 
 const GRBL_CONTROLLERS = /^(grbl|grbl-m3|grbl-lpc)/i;
@@ -7,17 +8,13 @@ export function isGrblController(name: string): boolean {
   return GRBL_CONTROLLERS.test(name.trim()) || /\bgrbl\b/i.test(name);
 }
 
-export function mapCutOrigin(value: unknown): { origin: 'bottom-left' | 'top-left'; note?: string } {
+export function mapCutOrigin(value: unknown): { origin: BedOrigin; note?: string } {
   const n = asNumber(value);
   if (n === undefined) return { origin: 'bottom-left' };
   if (n === 0) return { origin: 'bottom-left' };
   if (n === 2) return { origin: 'top-left' };
-  if (n === 1 || n === 3) {
-    return {
-      origin: n === 3 ? 'top-left' : 'bottom-left',
-      note: 'LightBurn origin is on the right side of the bed. SunBurn uses a left-side origin, so the matching left corner was kept.',
-    };
-  }
+  if (n === 1) return { origin: 'bottom-right' };
+  if (n === 3) return { origin: 'top-right' };
   if (n === 4) {
     return {
       origin: 'bottom-left',

@@ -6,6 +6,38 @@ Todas las novedades relevantes de OpenBurn. El formato sigue
 
 ## [Unreleased]
 
+### SunBurn: sincronización con OpenBurn y revisión de errores
+Base actualizada de OpenBurn 0.11.0 a `main` en `d630b82` (0.11.1 y los cambios
+sin publicar que siguen). Errores corregidos en la revisión:
+
+- **Escritorio**: la app compilada abría una ventana en blanco, porque buscaba sus
+  archivos en `/Sunburn/` (la ruta de GitHub Pages).
+- **G-code**: con varias pasadas se quemaba una línea recta a través de la pieza al
+  volver al inicio; el overcut de trazados abiertos también cruzaba la pieza; el
+  avance de Z se quedaba como velocidad de corte; las entradas (lead-in) caían del
+  lado equivocado según el sentido del trazado; el overscan quemaba fuera del
+  relleno; Offset Fill entraba en los agujeros; "interior primero" se perdía al
+  optimizar el recorrido; las filas de vuelta de las imágenes salían desplazadas; y
+  las imágenes rotadas, volteadas o recortadas se grababan sin transformar.
+- **Kerf y Offset**: las esquinas agudas quedaban a menos distancia de la pedida.
+- **Máquina**: el búfer de GRBL podía desbordarse; una consulta de consola podía
+  contar como línea del trabajo; un reinicio del controlador no detenía el envío, y
+  desconectar durante un trabajo dejaba el láser moviéndose.
+- **SVG**: el tamaño de la página se aplicaba al dibujo, así que un cuadrado de
+  20 mm en una página de 100 mm se importaba a 100 mm.
+- **DXF**: arcos en pulgadas a escala doble, arcos de polilínea (bulge) perdidos y
+  dibujos en pies sin convertir.
+- **LightBurn**: asistencia de aire (`runBlower`), escala y espejo de imágenes y
+  textos, rotación de imágenes al exportar, y los cuatro orígenes de `.lbdev`.
+- **Edición**: duplicar, copiar y las matrices colocaban mal las selecciones
+  múltiples; una selección recién escalada se cortaba con el tamaño anterior;
+  booleanos y offset desplazaban el resultado; voltear ignoraba el giro; la línea de
+  Medir se quedaba en la capa y se cortaba; arrastrar asas de curva dejaba líneas
+  sueltas; y Apply Mask deshacía la rotación.
+- **Unidades**: el tamaño de la cama se mostraba en mm con la etiqueta `in`.
+- **Google Drive**: solo se listaban los 100 primeros archivos.
+- **Flatpak**: faltaba `fflate` en las fuentes sin conexión.
+
 ### Añadido
 - **Colecciones de fuentes (`.ttc` / `.otc`)**: Arial, Times New Roman y muchas
   familias de Windows/macOS viven en colecciones que `opentype.js` no sabe abrir,

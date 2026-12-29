@@ -23,6 +23,12 @@ export function formatNumber(mm: number, units: Units, decimals = 2): string {
   return mmToDisplay(mm, units).toFixed(decimals);
 }
 
+/** Sheet size for display: `400 × 300 mm`, `15.75 × 11.81 in`. */
+export function formatSize(size: { width: number; height: number }, units: Units): string {
+  const side = (mm: number) => Number(mmToDisplay(mm, units).toFixed(2));
+  return `${side(size.width)} × ${side(size.height)} ${units}`;
+}
+
 /** Sensible grid spacing for the current unit system. */
 export function defaultGridSize(units: Units): number {
   return units === 'mm' ? 10 : 0.5;

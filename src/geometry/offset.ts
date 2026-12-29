@@ -46,8 +46,21 @@ function offsetPolygon(points: Vec[], distance: number): Vec[] {
       const t = ((a2.x - a1.x) * d2.y - (a2.y - a1.y) * d2.x) / denom;
       const inter = { x: a1.x + d1.x * t, y: a1.y + d1.y * t };
       const dist = Math.hypot(inter.x - p1.x, inter.y - p1.y);
-      if (dist <= Math.abs(distance) * 2.5 + 1e-6) {
+      const outside = (e1.x * e2.y - e1.y * e2.x) * distance > 0;
+      const reach = Math.abs(distance);
+      // Inside a corner both edges meet exactly, however sharp it is, unless
+      // the neighbouring edges are too short to get there.
+      const limit = outside
+        ? reach * 2.5
+        : Math.max(reach * 2.5, Math.min(Math.hypot(p1.x - p0.x, p1.y - p0.y), Math.hypot(p2.x - p1.x, p2.y - p1.y)));
+      if (dist <= limit + 1e-6) {
         out.push(inter);
+        continue;
+      }
+      if (outside && denom * distance > 0) {
+        // Too sharp for a point: cut it off square, still `distance` away.
+        out.push({ x: b1.x + e1.x * reach, y: b1.y + e1.y * reach });
+        out.push({ x: a2.x - e2.x * reach, y: a2.y - e2.y * reach });
         continue;
       }
     }
@@ -83,6 +96,11 @@ export function offsetPolygonPoints(
         ? candidates[0]
         : candidates[1];
   return chosen;
+}
+
+/** Signed area of a closed polygon; the sign gives its winding. */
+export function signedPolygonArea(points: { x: number; y: number }[]): number {
+  return area(points);
 }
 
 /** Absolute area of a closed polygon (mm²). */

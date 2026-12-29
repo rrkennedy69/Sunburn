@@ -1,3 +1,4 @@
+import { formatSize } from '@/core/units';
 import { useEffect, useRef, useState } from 'react';
 import { store, useAppState } from '@/state/store';
 import { PALETTE_COLORS, type LayerDef } from '@/types/document';
@@ -586,8 +587,7 @@ function LaserPanel() {
           />
         </div>
         <p className="hint" style={{ marginTop: 6 }}>
-          {state.doc.bed.width} × {state.doc.bed.height} {state.doc.units} · {device.baudRate} baud ·
-          S{device.maxS}
+          {formatSize(state.doc.bed, state.doc.units)} · {device.baudRate} baud · S{device.maxS}
         </p>
       </Panel>
       {optOpen && <OptimizationDialog onClose={() => setOptOpen(false)} />}

@@ -31,6 +31,8 @@ export interface PlanItem {
 const MAX_LOCAL_SEARCH = 1200;
 /** Beyond this many items the whole planner falls back to creation order. */
 const MAX_ITEMS = 2500;
+/** Inner-first is a safety ordering, so it keeps working well past MAX_ITEMS. */
+const MAX_INNER_FIRST = 10000;
 
 function distance(a: Pt, b: Pt): number {
   return Math.hypot(a.x - b.x, a.y - b.y);
@@ -108,13 +110,17 @@ export function refreshItem(item: PlanItem): PlanItem {
   };
 }
 
-/** Reverse a single cut in place (points + per-point powers). */
+/**
+ * Reverse a single cut (points + per-point powers). The move into point `i`
+ * uses `powers[i - 1]`, so only the first n-1 values are reversed.
+ */
 function reverseCut(seg: PlanSegment): PlanSegment {
-  return {
-    ...seg,
-    points: [...seg.points].reverse(),
-    powers: seg.powers ? [...seg.powers].reverse() : undefined,
-  };
+  let powers: number[] | undefined;
+  if (seg.powers) {
+    const moves = seg.powers.slice(0, Math.max(0, seg.points.length - 1)).reverse();
+    powers = [...moves, seg.powers[0] ?? 0];
+  }
+  return { ...seg, points: [...seg.points].reverse(), powers };
 }
 
 /** Reverse every cut in the item, preserving pass structure. */
@@ -323,18 +329,10 @@ function sortByDirection(items: PlanItem[], dir: OptimizationSettings['cutInDire
  * approximated with bounding boxes, which is accurate enough for nesting cuts.
  */
 function cutInnerFirst(items: PlanItem[]): PlanItem[] {
-  if (items.length > MAX_ITEMS) return items;
+  if (items.length > MAX_INNER_FIRST) return items;
+  const containers = items.filter((item) => item.closed);
   const depths = items.map((item) =>
-    items.reduce((depth, other) => {
-      if (other === item) return depth;
-      const contains =
-        other.bbox.minX <= item.bbox.minX + 1e-6 &&
-        other.bbox.minY <= item.bbox.minY + 1e-6 &&
-        other.bbox.maxX >= item.bbox.maxX - 1e-6 &&
-        other.bbox.maxY >= item.bbox.maxY - 1e-6 &&
-        other.area > item.area + 1e-6;
-      return contains ? depth + 1 : depth;
-    }, 0),
+    containers.reduce((depth, other) => (contains(other, item) ? depth + 1 : depth), 0),
   );
   return items
     .map((item, i) => ({ item, depth: depths[i] }))
@@ -342,9 +340,62 @@ function cutInnerFirst(items: PlanItem[]): PlanItem[] {
     .map((x) => x.item);
 }
 
+/** Whether `outer` is a closed shape around `inner` (bounding boxes). */
+function contains(outer: PlanItem, inner: PlanItem): boolean {
+  return (
+    outer !== inner &&
+    outer.closed &&
+    outer.bbox.minX <= inner.bbox.minX + 1e-6 &&
+    outer.bbox.minY <= inner.bbox.minY + 1e-6 &&
+    outer.bbox.maxX >= inner.bbox.maxX - 1e-6 &&
+    outer.bbox.maxY >= inner.bbox.maxY - 1e-6 &&
+    outer.area > inner.area + 1e-6
+  );
+}
+
+/**
+ * Keep the direction order but choose each item's start point and direction on
+ * the way. With "cut inner first", an outline waits for what it contains.
+ */
+function orientInOrder(items: PlanItem[], from: Pt, opt: OptimizationSettings): PlanItem[] {
+  const remaining = [...items];
+  const blockers = opt.cutInnerFirst ? countBlockers(remaining) : null;
+  const out: PlanItem[] = [];
+  let position = from;
+  while (remaining.length > 0) {
+    const next = blockers ? Math.max(0, blockers.indexOf(0)) : 0;
+    const [picked] = remaining.splice(next, 1);
+    if (blockers) {
+      blockers.splice(next, 1);
+      releaseContainers(picked, remaining, blockers);
+    }
+    const item = opt.reduceTravel ? orientItem(picked, position, opt) : picked;
+    out.push(item);
+    position = item.end;
+  }
+  return out;
+}
+
+/** How many contained items each entry still has to wait for. */
+function countBlockers(items: PlanItem[]): number[] {
+  return items.map((outer) =>
+    outer.closed
+      ? items.reduce((count, inner) => (contains(outer, inner) ? count + 1 : count), 0)
+      : 0,
+  );
+}
+
+function releaseContainers(done: PlanItem, remaining: PlanItem[], blockers: number[]): void {
+  for (let i = 0; i < remaining.length; i += 1) {
+    if (blockers[i] > 0 && contains(remaining[i], done)) blockers[i] -= 1;
+  }
+}
+
 /** Greedy nearest-neighbour ordering with per-item orientation. */
 function greedyOrder(items: PlanItem[], from: Pt, opt: OptimizationSettings): PlanItem[] {
   const remaining = items.map((item) => orientItem(item, from, opt));
+  // An outline must not be cut before what it contains: the part drops free.
+  const blockers = opt.cutInnerFirst ? countBlockers(remaining) : null;
   const out: PlanItem[] = [];
   let position = from;
   let prevDir: Pt | null = null;
@@ -353,6 +404,7 @@ function greedyOrder(items: PlanItem[], from: Pt, opt: OptimizationSettings): Pl
     let best = 0;
     let bestScore = Infinity;
     for (let i = 0; i < remaining.length; i += 1) {
+      if (blockers && blockers[i] > 0) continue;
       const oriented = orientItem(remaining[i], position, opt);
       remaining[i] = oriented;
       const d = distance(position, oriented.start);
@@ -374,6 +426,10 @@ function greedyOrder(items: PlanItem[], from: Pt, opt: OptimizationSettings): Pl
       }
     }
     const item = remaining.splice(best, 1)[0];
+    if (blockers) {
+      blockers.splice(best, 1);
+      releaseContainers(item, remaining, blockers);
+    }
     out.push(item);
     prevDir = norm({ x: item.end.x - item.start.x, y: item.end.y - item.start.y });
     if (prevDir.x === 0 && prevDir.y === 0) prevDir = null;
@@ -395,7 +451,7 @@ function totalTravel(order: PlanItem[], from: Pt): number {
  * position that most reduces travel. Uses exact insertion deltas, so it is
  * correct for asymmetric open paths (fill scan lines) as well as closed shapes.
  */
-function orOpt(order: PlanItem[], from: Pt): PlanItem[] {
+function orOpt(order: PlanItem[], from: Pt, opt: OptimizationSettings): PlanItem[] {
   const n = order.length;
   if (n < 3) return order;
   let seq = [...order];
@@ -404,7 +460,8 @@ function orOpt(order: PlanItem[], from: Pt): PlanItem[] {
     let improved = false;
     for (let i = 0; i < seq.length; i += 1) {
       const item = seq[i];
-      const candidates = item.reversible ? [item, reverseItem(item)] : [item];
+      const candidates =
+        item.reversible && opt.chooseBestDirection ? [item, reverseItem(item)] : [item];
       const prev = i > 0 ? seq[i - 1] : null;
       const next = i + 1 < seq.length ? seq[i + 1] : null;
       const removeDelta =
@@ -423,7 +480,17 @@ function orOpt(order: PlanItem[], from: Pt): PlanItem[] {
       let bestIndex = -1;
       let bestCandidate = item;
 
-      for (let j = 0; j <= without.length; j += 1) {
+      // Inner-first: stay after everything it contains and before its outlines.
+      let lowest = 0;
+      let highest = without.length;
+      if (opt.cutInnerFirst) {
+        for (let j = 0; j < without.length; j += 1) {
+          if (contains(item, without[j])) lowest = j + 1;
+          else if (j < highest && contains(without[j], item)) highest = j;
+        }
+      }
+
+      for (let j = lowest; j <= highest; j += 1) {
         const a = j > 0 ? without[j - 1] : null;
         const b = j < without.length ? without[j] : null;
         for (const candidate of candidates) {
@@ -468,21 +535,22 @@ function emit(items: PlanItem[]): PlanSegment[] {
   let position: Pt | null = null;
 
   for (const item of items) {
-    let led = false;
+    // Rapid targets stored in the item go stale when the planner rotates or
+    // reverses it, so each rapid is aimed at the cut that follows it. It is
+    // emitted even when zero-length: that switches the laser off between
+    // shapes and passes.
+    let lift = true;
     for (const seg of item.segments) {
       if (seg.points.length === 0) continue;
       if (seg.kind === 'rapid') {
-        // Always emit the rapid, even when it is zero-length: this guarantees
-        // the laser is switched off between shapes and passes.
-        out.push({ ...seg, points: [seg.points[0]] });
-        position = seg.points[0];
+        lift = true;
         continue;
       }
       const start = seg.points[0];
-      if (!led && (!position || distance(position, start) > 1e-9)) {
+      if (lift || !position || distance(position, start) > 1e-9) {
         out.push({ kind: 'rapid', points: [start] });
       }
-      led = true;
+      lift = false;
       out.push(seg);
       position = seg.points[seg.points.length - 1];
     }
@@ -517,9 +585,12 @@ export function optimizePlan(items: PlanItem[], opt: OptimizationSettings): Plan
 
   for (const block of blocks) {
     let working = sortByDirection(block, opt.cutInDirectionOrder);
-    if (opt.reduceTravel) {
+    if (opt.cutInDirectionOrder !== 'none') {
+      // The user fixed the order, so travel only decides start and direction.
+      working = orientInOrder(working, position, opt);
+    } else if (opt.reduceTravel) {
       working = greedyOrder(working, position, opt);
-      if (working.length <= MAX_LOCAL_SEARCH) working = orOpt(working, position);
+      if (working.length <= MAX_LOCAL_SEARCH) working = orOpt(working, position, opt);
     }
     if (working.length > 0) {
       ordered.push(...working);

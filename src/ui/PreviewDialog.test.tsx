@@ -115,6 +115,38 @@ describe('PreviewDialog (vector)', () => {
     const { container } = render(<PreviewDialog plan={planWithImage()} {...baseProps} />);
     const strokeWidths = paths(container).map((p) => p.getAttribute('vector-effect'));
     expect(strokeWidths.every((v) => v === 'non-scaling-stroke')).toBe(true);
+    // Non-scaling widths are screen pixels: they must not shrink with the zoom.
+    fireEvent.click(screen.getByTitle('Zoom in'));
+    const widths = paths(container).map((p) => Number(p.getAttribute('stroke-width')));
+    expect(widths.every((v) => v === 1)).toBe(true);
+  });
+
+  it('shows the job summary and the text of every warning', () => {
+    const plan = { ...planWithImage(), lineCount: 1234, warnings: ['C01: image skipped'] };
+    render(<PreviewDialog plan={plan} {...baseProps} />);
+    expect(screen.getByText('Cut length')).toBeTruthy();
+    expect(screen.getByText('GCode lines').nextSibling?.textContent).toMatch(/1.?234/);
+    expect(screen.getByText('C01: image skipped')).toBeTruthy();
+  });
+
+  it('draws only the lit part of a fill line with overscan', () => {
+    const plan = planWithImage();
+    plan.segments = [
+      { kind: 'rapid', points: [{ x: 5, y: 7 }] },
+      {
+        kind: 'cut',
+        layerId: 'vector',
+        power: 50,
+        hatch: true,
+        points: [{ x: 5, y: 7 }, { x: 10, y: 7 }, { x: 40, y: 7 }, { x: 45, y: 7 }],
+        powers: [0, 50, 0, 0],
+      },
+    ];
+    const { container } = render(<PreviewDialog plan={plan} {...baseProps} />);
+    const all = paths(container).map((p) => p.getAttribute('d')).join(' ');
+    expect(all).toContain('M10 7L40 7');
+    expect(all).not.toContain('5 7L10 7');
+    expect(container.querySelector('image')).toBeNull();
   });
 
   it('ramps the colour and opacity with power', () => {
@@ -125,8 +157,9 @@ describe('PreviewDialog (vector)', () => {
     expect(low.a).toBeLessThan(mid.a);
     expect(mid.a).toBeLessThan(high.a);
     expect(high.a).toBeCloseTo(1, 6);
-    expect(low.g).toBeLessThan(mid.g);
-    expect(mid.g).toBeLessThan(high.g);
+    // Darker means hotter on the pale bed.
+    expect(low.g).toBeGreaterThan(mid.g);
+    expect(mid.g).toBeGreaterThan(high.g);
     expect(low.a).toBeGreaterThan(0.1);
     expect(rasterPowerColor(0).a).toBeLessThan(low.a);
     expect(rasterPowerColor(-10)).toEqual(rasterPowerColor(0));

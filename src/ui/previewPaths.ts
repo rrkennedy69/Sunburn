@@ -46,15 +46,15 @@ export function fmt(n: number): string {
 }
 
 /**
- * Colour and alpha for an engraved pixel at `power` (0-100 %). Low power is a
- * dim orange, full power burns white-hot — the same ramp the bitmap preview
- * used, now expressed as an SVG stroke colour.
+ * Colour and alpha for an engraved pixel at `power` (0-100 %): a light tan
+ * scorch at low power, dark brown at full power. The bed is drawn as pale stock,
+ * so darker has to mean hotter.
  */
 export function rasterPowerColor(power: number): { r: number; g: number; b: number; a: number } {
   const p = Math.max(0, Math.min(100, Number.isFinite(power) ? power : 0)) / 100;
-  const r = Math.round(190 + 65 * p);
-  const g = Math.round(110 + 145 * p);
-  const b = Math.round(60 + 195 * p);
+  const r = Math.round(176 - 128 * p);
+  const g = Math.round(112 - 84 * p);
+  const b = Math.round(60 - 44 * p);
   const a = 0.18 + 0.82 * Math.pow(p, 0.7);
   return { r, g, b, a };
 }
@@ -79,8 +79,8 @@ export interface RasterTexture {
 }
 
 /**
- * Convert a `RasterGrid` into an RGBA buffer, toned by the same warm power ramp
- * as the vector raster dashes. Higher power burns hotter and more opaque;
+ * Convert a `RasterGrid` into an RGBA buffer, toned by the same scorch ramp
+ * as the vector raster dashes. Higher power burns darker and more opaque;
  * unburned cells stay fully transparent so the bed and toolpaths underneath
  * remain visible.
  */

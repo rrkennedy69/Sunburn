@@ -2,17 +2,18 @@ import { FabricImage, Textbox, type FabricObject } from 'fabric';
 import type { CutSettings, LayerDef } from '@/types/document';
 import { optimizePlan, refreshItem, type PlanItem } from './optimize';
 import { powerForMove } from './rasterPreview';
-import { offsetPolygonPoints, polygonArea } from '@/geometry/offset';
+import { offsetPolygonPoints, polygonArea, signedPolygonArea } from '@/geometry/offset';
 import { textToScenePath } from '@/text/outline';
 import { mapBedPoint } from './origin';
 import {
-  applyPowerRamp,
   contoursFromPathData,
   hatchContours,
   hatchPathData,
   objectContours,
   offsetContours,
+  rampHatchLine,
   rasterRows,
+  rasterStep,
   type Contour,
 } from './geometry';
 import {
@@ -85,14 +86,21 @@ function norm(p: Pt): Pt {
   return len < 1e-9 ? { x: 0, y: 0 } : { x: p.x / len, y: p.y / len };
 }
 
-/** Append an overcut beyond the start of a closed contour. */
-function applyOvercut(points: Pt[], overcut: number): Pt[] {
-  if (overcut <= 0 || points.length < 3) return points;
-  const start = points[0];
-  const prev = points[points.length - 2];
-  const dir = norm({ x: start.x - prev.x, y: start.y - prev.y });
-  if (dir.x === 0 && dir.y === 0) return points;
-  return [...points, { x: start.x + dir.x * overcut, y: start.y + dir.y * overcut }];
+/** Keep cutting a closed contour past its start, following the outline. */
+function applyOvercut(points: Pt[], closed: boolean, overcut: number): Pt[] {
+  if (!closed || overcut <= 0 || points.length < 3) return points;
+  const out = [...points];
+  let remaining = Math.min(overcut, polylineLength(points));
+  for (let i = 1; i < points.length && remaining > 1e-9; i += 1) {
+    const a = points[i - 1];
+    const b = points[i];
+    const d = distance(a, b);
+    if (d < 1e-9) continue;
+    const t = Math.min(1, remaining / d);
+    out.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+    remaining -= d;
+  }
+  return out;
 }
 
 /** Quadratic arc used to approximate an Arc-style Lead-In/Out. */
@@ -115,13 +123,14 @@ function arcPoints(a: Pt, b: Pt, outward: Pt, length: number): Pt[] {
 
 /**
  * Add Lead-In / Lead-Out lines or arcs to a closed contour. Positive angles
- * place the lead outside the shape, negative angles inside.
+ * place the lead outside the shape, negative angles inside. `area` is the signed
+ * area of the contour, which tells the two sides apart.
  */
-function applyLeads(points: Pt[], closed: boolean, s: CutSettings): Pt[] {
+function applyLeads(points: Pt[], closed: boolean, s: CutSettings, area: number): Pt[] {
   if (!closed || points.length < 3) return points;
   if (!s.leadIn && !s.leadOut) return points;
 
-  const orientation = polygonArea(points) >= 0 ? 1 : -1;
+  const orientation = area >= 0 ? 1 : -1;
   const angle = (s.leadAngle * Math.PI) / 180;
   const out = [...points];
 
@@ -139,7 +148,8 @@ function applyLeads(points: Pt[], closed: boolean, s: CutSettings): Pt[] {
       orientation >= 0
         ? { x: tangent.y, y: -tangent.x }
         : { x: -tangent.y, y: tangent.x };
-    const dir = leadVector(tangent, outward);
+    // The approach comes from behind the first move, never against it.
+    const dir = leadVector({ x: -tangent.x, y: -tangent.y }, outward);
     const external = {
       x: start.x + dir.x * s.leadInLength,
       y: start.y + dir.y * s.leadInLength,
@@ -227,14 +237,17 @@ function makeItem(
   segments: PlanSegment[],
   meta: ItemMeta,
   reversible: boolean,
+  closedShape = false,
 ): PlanItem | null {
   if (!segments.some((s) => s.kind === 'cut' && s.points.length > 1)) return null;
   const cuts = segments.filter((s) => s.kind === 'cut' && s.points.length > 1);
   const first = cuts[0];
   const last = cuts[cuts.length - 1];
+  // Leads, overcut and perforation open up the polyline of a closed shape.
   const closed =
-    first.points.length > 2 &&
-    samePoint(first.points[0], first.points[first.points.length - 1]);
+    closedShape ||
+    (first.points.length > 2 &&
+      samePoint(first.points[0], first.points[first.points.length - 1]));
   return refreshItem({
     layerId: meta.layerId,
     layerIndex: meta.layerIndex,
@@ -258,7 +271,7 @@ function cutSegment(
   feed: number,
   z: number,
   powers?: number[],
-  pausePower?: number,
+  hatch?: boolean,
 ): PlanSegment {
   return {
     kind: 'cut',
@@ -266,12 +279,13 @@ function cutSegment(
     layerId,
     power: s.power,
     powers,
+    hatch,
     feed,
     z,
     startPause: s.startPause > 0 ? s.startPause : undefined,
     endPause: s.endPause > 0 ? s.endPause : undefined,
     cutThrough: s.cutThrough || undefined,
-    pausePower,
+    pausePower: s.cutThrough ? s.pausePower : undefined,
     airAssist: s.airAssist || undefined,
   };
 }
@@ -345,6 +359,11 @@ export async function buildJob(input: BuildJobInput): Promise<JobPlan> {
         // user wonder why the whole image comes out solid.
         if (s.dither === 'grayscale' && s.minPower > 0) {
           const warning = `${layer.name}: Min power ${s.minPower}% burns white areas too (set Min power to 0 for grayscale images)`;
+          if (!warnings.includes(warning)) warnings.push(warning);
+        }
+        const step = rasterStep(obj, s.interval, s.passThrough);
+        if (step > Math.max(0.01, s.interval) * 1.01) {
+          const warning = `${layer.name}: large image, engraved at ${step.toFixed(2)} mm instead of ${s.interval} mm. Split it into smaller images to keep the interval.`;
           if (!warnings.includes(warning)) warnings.push(warning);
         }
         const rows = rasterRows(obj, {
@@ -436,22 +455,21 @@ export async function buildJob(input: BuildJobInput): Promise<JobPlan> {
           continue;
         }
 
+        const hatchCut = (contour: Contour, z: number): PlanSegment[] => {
+          if (contour.points.length < 2) return [];
+          const line = rampHatchLine(contour, s.power, s.minPower, s.rampLength);
+          return [
+            { kind: 'rapid', points: [line.points[0]] },
+            cutSegment(line.points, s, layer.id, feed, z, line.powers, line.powers && true),
+          ];
+        };
+
         if (s.floodFill) {
           for (let pass = 0; pass < passes; pass += 1) {
             const z = baseZ + pass * s.zStepPerPass;
             for (const contour of perPass[pass]) {
-              const points = contour.points;
-              if (points.length < 2) continue;
-              const powers =
-                s.rampLength > 0
-                  ? points.map(() => s.power)
-                  : undefined;
-              if (powers) applyPowerRamp(points, powers, s.power, s.minPower, s.rampLength);
-              const segments: PlanSegment[] = [
-                { kind: 'rapid', points: [points[0]] },
-                cutSegment(points, s, layer.id, feed, z, powers),
-              ];
-              const item = makeItem(segments, meta, true);
+              // The scan offset depends on the direction, so those lines keep it.
+              const item = makeItem(hatchCut(contour, z), meta, s.scanOffset === 0);
               if (item) items.push(item);
             }
           }
@@ -459,15 +477,7 @@ export async function buildJob(input: BuildJobInput): Promise<JobPlan> {
           const segments: PlanSegment[] = [];
           for (let pass = 0; pass < passes; pass += 1) {
             const z = baseZ + pass * s.zStepPerPass;
-            for (const contour of perPass[pass]) {
-              const points = contour.points;
-              if (points.length < 2) continue;
-              const powers =
-                s.rampLength > 0 ? points.map(() => s.power) : undefined;
-              if (powers) applyPowerRamp(points, powers, s.power, s.minPower, s.rampLength);
-              segments.push({ kind: 'rapid', points: [points[0]] });
-              segments.push(cutSegment(points, s, layer.id, feed, z, powers));
-            }
+            for (const contour of perPass[pass]) segments.push(...hatchCut(contour, z));
           }
           const item = makeItem(segments, meta, false);
           if (item) items.push(item);
@@ -521,8 +531,9 @@ export async function buildJob(input: BuildJobInput): Promise<JobPlan> {
         if (pts.length < 2) continue;
 
         if (s.mode === 'line') {
-          pts = applyOvercut(pts, s.overcut);
-          pts = applyLeads(pts, closed, s);
+          const area = signedPolygonArea(pts);
+          pts = applyOvercut(pts, closed, s.overcut);
+          pts = applyLeads(pts, closed, s, area);
         }
 
         const segments: PlanSegment[] = [];
@@ -542,7 +553,9 @@ export async function buildJob(input: BuildJobInput): Promise<JobPlan> {
             segments.push(cutSegment(pts, s, layer.id, feed, z));
           }
         }
-        const item = makeItem(segments, meta, s.mode !== 'line' || !s.perforation);
+        // Reversing would swap Lead-In and Lead-Out.
+        const directional = s.mode === 'line' && (s.perforation || s.leadIn || s.leadOut);
+        const item = makeItem(segments, meta, !directional, closed);
         if (item) items.push(item);
       }
     }
@@ -678,6 +691,8 @@ function emitGcode(
       }
       lines.push(`G1 Z${fmt(targetZ)} F${zFeed}`);
       currentZ = targetZ;
+      // F is modal: without this the next cut would run at the slow Z feed.
+      lastFeed = -1;
     }
 
     if (seg.airAssist && !airOn) {
@@ -693,14 +708,15 @@ function emitGcode(
       lastFeed = feed;
     }
 
-    // Start dwell. With Cut Through the beam stays on at the pause power.
+    // Start dwell. With Cut Through the beam stays on at the pause power. M4
+    // turns it off while the head is still, so the dwell always uses M3.
     if (seg.startPause && seg.startPause > 0) {
       if (seg.cutThrough) {
         const pauseS = Math.max(
           0,
-          Math.min(device.maxS, Math.round(((seg.pausePower ?? 100) / 100) * device.maxS)),
+          Math.min(device.maxS, Math.round(((seg.pausePower ?? seg.power ?? 0) / 100) * device.maxS)),
         );
-        lines.push(`${device.laserMode} S${pauseS}`);
+        lines.push(`M3 S${pauseS}`);
         laserOn = true;
         lastPower = pauseS;
       }
@@ -752,9 +768,9 @@ function emitGcode(
       if (seg.cutThrough) {
         const pauseS = Math.max(
           0,
-          Math.min(device.maxS, Math.round(((seg.pausePower ?? 100) / 100) * device.maxS)),
+          Math.min(device.maxS, Math.round(((seg.pausePower ?? seg.power ?? 0) / 100) * device.maxS)),
         );
-        lines.push(`${device.laserMode} S${pauseS}`);
+        lines.push(`M3 S${pauseS}`);
         lastPower = pauseS;
         lines.push(`G4 P${pauseSeconds(seg.endPause)}`);
         lines.push('M5');

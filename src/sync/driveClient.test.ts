@@ -40,6 +40,26 @@ describe('Drive client', () => {
     expect(calls.every((call) => call.auth === 'Bearer token-1')).toBe(true);
   });
 
+  it('lists every page of files', async () => {
+    const urls: string[] = [];
+    const client = new DriveClient('token-1', async (url) => {
+      urls.push(url);
+      const second = url.includes('pageToken=next%201');
+      return {
+        status: 200,
+        text: JSON.stringify(
+          second
+            ? { files: [{ id: 'b', name: 'sunburn-settings.json' }] }
+            : { nextPageToken: 'next 1', files: [{ id: 'a', name: 'sunburn-project-a.json' }] },
+        ),
+      };
+    });
+    const files = await client.listSunburnFiles();
+    expect(files.map((f) => f.id)).toEqual(['a', 'b']);
+    expect(urls).toHaveLength(2);
+    expect(urls[0]).toContain('nextPageToken');
+  });
+
   it('explains an origin refusal the way PrintCaddy does', () => {
     expect(driveError(403)).toMatch(/authorized JavaScript origin/);
     expect(driveError(500)).toBe('Google Drive returned HTTP 500.');

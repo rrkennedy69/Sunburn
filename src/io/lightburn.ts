@@ -3,6 +3,7 @@ import {
   FabricObject,
   Path as FabricPath,
   Textbox,
+  util,
 } from 'fabric';
 import {
   DEFAULT_CUT_SETTINGS,
@@ -353,7 +354,7 @@ function cutSettingsFromElement(el: Element, index: number): LayerDef {
     dither: 'none',
     output: true,
     visible: true,
-    airAssist: num(childValue(el, 'airAssist'), 0) !== 0,
+    airAssist: num(childValue(el, 'runBlower') ?? childValue(el, 'airAssist'), 0) !== 0,
   };
 
   return {
@@ -378,17 +379,24 @@ async function importBitmap(el: Element, matrix: Mat, layerId: string): Promise<
     return null;
   }
 
-  const angle = (-Math.atan2(matrix[1], matrix[0]) * 180) / Math.PI;
   const center = applyMat(matrix, 0, 0);
-  const scaleX = width / (image.width || width);
-  const scaleY = height / (image.height || height);
+  // The same transform with Y pointing down; mirrored images scale negatively.
+  const { angle, skewX, ...scale } = util.qrDecompose([
+    matrix[0],
+    -matrix[1],
+    -matrix[2],
+    matrix[3],
+    0,
+    0,
+  ]);
   image.set({
     originX: 'center',
     originY: 'center',
     left: center.x,
     top: -center.y,
-    scaleX,
-    scaleY,
+    scaleX: (scale.scaleX * width) / (image.width || width),
+    scaleY: (scale.scaleY * height) / (image.height || height),
+    skewX,
     angle,
     objectCaching: false,
   });
@@ -607,12 +615,16 @@ function createEditableText(
   const originY: 'top' | 'center' | 'bottom' =
     valign === 2 ? 'bottom' : valign === 1 ? 'center' : 'top';
 
+  // Measure with the font that will be drawn, or lines wrap where they should not.
+  const installed = isFontInstalled(fontFamily);
   const box = new Textbox(text, {
     left: origin.x,
     top: -origin.y,
     fontSize: height,
-    fontFamily,
+    fontFamily: installed ? fontFamily : 'Inter',
     angle,
+    scaleX: Math.hypot(matrix[0], matrix[1]) || 1,
+    scaleY: Math.hypot(matrix[2], matrix[3]) || 1,
     textAlign,
     originY,
     // A very wide box first: `initDimensions` then splits only on the
@@ -643,9 +655,7 @@ function createEditableText(
   // Keep the original family for reinstalls/round-trips, but render with the
   // bundled font when the system cannot draw it.
   box.set(REQUESTED_FAMILY_PROP, fontFamily);
-  if (!isFontInstalled(fontFamily)) {
-    box.set({ fontFamily: 'Inter' });
-    box.initDimensions();
+  if (!installed) {
     ctx.warnings.push(
       `Text "${text.split('\n')[0]}": "${fontFamily}" is not installed — showing Inter. Install the font and reopen to get the original.`,
     );
@@ -830,6 +840,8 @@ function cutSettingXml(layer: LayerDef, index: number): string {
     `    <crossHatch Value="${s.crossHatch ? 1 : 0}"/>`,
     `    <scanOffset Value="${fmt(s.scanOffset)}"/>`,
     `    <overScanning Value="${fmt(s.overscan)}"/>`,
+    // LightBurn's own name for air assist, then the one older SunBurn files use.
+    `    <runBlower Value="${s.airAssist ? 1 : 0}"/>`,
     `    <airAssist Value="${s.airAssist ? 1 : 0}"/>`,
     '  </CutSetting>',
   ];
@@ -924,18 +936,20 @@ export async function serializeLightBurn(
 
     if (obj instanceof FabricImage) {
       const dataUrl = await imageDataUrl(obj);
-      const bounds = obj.getBoundingRect();
-      if (Math.abs(obj.angle ?? 0) > 0.01) {
-        warnings.push('Rotated images are exported without rotation');
-      }
+      const [a, b, c, d] = obj.calcTransformMatrix();
+      const scaleX = Math.hypot(a, b) || 1;
+      const scaleY = Math.hypot(c, d) || 1;
       if (dataUrl) {
         const base64 = dataUrl.split(',')[1] ?? '';
-        const centerX = bounds.left + bounds.width / 2;
-        const centerY = bounds.top + bounds.height / 2;
+        const center = obj.getCenterPoint();
+        // LightBurn's Y axis points up, so the off-diagonal terms change sign.
+        const xform = [a / scaleX, -b / scaleX, -c / scaleY, d / scaleY]
+          .map((n) => n.toFixed(6))
+          .join(' ');
         shapes.push(
           [
-            `  <Shape Type="Bitmap" CutIndex="${cutIndex}" W="${fmt(bounds.width)}" H="${fmt(bounds.height)}" Gamma="1" Contrast="0" Brightness="0" Data="${base64}">`,
-            `    <XForm>1 0 0 1 ${fmt(centerX)} ${fmt(bed.height - centerY)}</XForm>`,
+            `  <Shape Type="Bitmap" CutIndex="${cutIndex}" W="${fmt(obj.width * scaleX)}" H="${fmt(obj.height * scaleY)}" Gamma="1" Contrast="0" Brightness="0" Data="${base64}">`,
+            `    <XForm>${xform} ${fmt(center.x)} ${fmt(bed.height - center.y)}</XForm>`,
             '  </Shape>',
           ].join('\n'),
         );

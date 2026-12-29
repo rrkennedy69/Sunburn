@@ -121,15 +121,12 @@ function loadDevice(): DeviceConfig {
     const raw = localStorage.getItem(DEVICE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<DeviceConfig>;
-<<<<<<< HEAD
-      return { ...DEFAULT_DEVICE, ...parsed, name: parsed.name?.trim() || DEFAULT_DEVICE.name };
-=======
       return {
         ...DEFAULT_DEVICE,
         ...parsed,
+        name: parsed.name?.trim() || DEFAULT_DEVICE.name,
         origin: normaliseDeviceOrigin(parsed.origin),
       };
->>>>>>> upstream/main
     }
   } catch {
     /* ignore corrupted settings */
@@ -451,15 +448,10 @@ export interface DroppedFile {
  */
 export interface WorkspaceApi {
   newDocument(): void;
-<<<<<<< HEAD
-  openDocument(): Promise<boolean>;
-  openPath(filePath: string): Promise<boolean>;
-=======
   /** Replace the ruler guides (used by the e2e specs and the tests). */
   setGuides(guides: OpenBurnDocument['guides']): void;
-  openDocument(): Promise<void>;
-  openPath(filePath: string): Promise<void>;
->>>>>>> upstream/main
+  openDocument(): Promise<boolean>;
+  openPath(filePath: string): Promise<boolean>;
   dropFiles(files: DroppedFile[], at?: { x: number; y: number }): Promise<void>;
   snapshotDocument(): OpenBurnDocument;
   applyRecoveredDocument(doc: unknown, filePath: string | null): Promise<boolean>;

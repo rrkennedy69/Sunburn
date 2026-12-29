@@ -369,9 +369,9 @@ async function prepareStartupFonts(): Promise<boolean> {
       // The fallback boot did not help; say so instead of crashing silently.
       dialog.showErrorBox(
         'No fonts found',
-        'OpenBurn could not find any font on this system and cannot start.\n\n' +
+        'SunBurn could not find any font on this system and cannot start.\n\n' +
           'Install at least one font (for example the "fontconfig" package with a ' +
-          'base font set) and start OpenBurn again.',
+          'base font set) and start SunBurn again.',
       );
       return false;
     }

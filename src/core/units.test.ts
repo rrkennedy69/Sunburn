@@ -6,8 +6,7 @@ import {
   formatLength,
   formatNumber,
   mmToDisplay,
-  unitsPerMm,
-} from '@/core/units';
+  unitsPerMm, formatSize } from '@/core/units';
 
 describe('core/units', () => {
   it('uses the exact inch definition', () => {
@@ -36,5 +35,12 @@ describe('core/units', () => {
   it('picks a sensible default grid per unit system', () => {
     expect(defaultGridSize('mm')).toBe(10);
     expect(defaultGridSize('in')).toBe(0.5);
+  });
+});
+
+describe('formatSize', () => {
+  it('converts the numbers along with the label', () => {
+    expect(formatSize({ width: 400, height: 300 }, 'mm')).toBe('400 × 300 mm');
+    expect(formatSize({ width: 508, height: 254 }, 'in')).toBe('20 × 10 in');
   });
 });

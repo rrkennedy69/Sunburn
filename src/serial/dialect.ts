@@ -35,11 +35,25 @@ export function statusPoll(dialect: Dialect, jobActive: boolean): string | null 
   return '?';
 }
 
-/** Lines that move the head by (dx, dy) mm at `feed` mm/min, laser off. */
-export function jogLines(dialect: Dialect, dx: number, dy: number, feed: number): string[] {
-  const axes = [dx !== 0 ? `X${dx}` : '', dy !== 0 ? `Y${dy}` : ''].filter(Boolean).join(' ');
-  if (dialect === 'xtool') return ['G91', `G1 ${axes} F${feed} S0`, 'G90', 'M2'];
-  return [`$J=G91 ${axes} F${feed}`];
+/** Lines that move the head by (dx, dy, dz) mm at `feed` mm/min, laser off. */
+export function jogLines(
+  dialect: Dialect,
+  dx: number,
+  dy: number,
+  feed: number,
+  dz = 0,
+): string[] {
+  const fmt = (value: number) => String(Math.round(value * 1000) / 1000);
+  const axes = [
+    dx !== 0 ? `X${fmt(dx)}` : '',
+    dy !== 0 ? `Y${fmt(dy)}` : '',
+    dz !== 0 ? `Z${fmt(dz)}` : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const f = Math.max(1, Math.round(feed));
+  if (dialect === 'xtool') return ['G91', `G1 ${axes} F${f} S0`, 'G90', 'M2'];
+  return [`$J=G91 ${axes} F${f}`];
 }
 
 /** Controller output that is neither data nor an acknowledgement. */

@@ -75,12 +75,22 @@ interface ActiveJob {
   acked: number;
   startedAt: number;
   paused: boolean;
+  /** When the current pause began, to leave it out of the elapsed time. */
+  pausedAt: number;
   kind: 'job' | 'frame' | 'macro';
   plan?: JobPlan;
 }
 
 const MAX_LOG = 800;
+/** GRBL has a 128 byte receive buffer; stay below it. */
 const RX_BUFFER = 120;
+
+/** A line the controller has not answered yet. */
+interface PendingLine {
+  size: number;
+  /** False for console commands, whose reply says nothing about the job. */
+  job: boolean;
+}
 
 function initialLogs(): LogLine[] {
   return [
@@ -148,9 +158,11 @@ class Machine {
   private portNames = new WeakMap<SerialPort, string>();
   private buffer = '';
   private job: ActiveJob | null = null;
-  private pendingBytes: number[] = [];
-  private sentBytes = 0;
-  private ackedBytes = 0;
+  /** Lines sent and not yet answered, oldest first. */
+  private pending: PendingLine[] = [];
+  private pendingBytes = 0;
+  private lastConsoleAt = 0;
+  private resetTimer: number | null = null;
   private pollTimer: number | null = null;
   private progressTimer: number | null = null;
   private logBuffer: LogLine[] = [];
@@ -280,9 +292,20 @@ class Machine {
   private async attach(transport: Transport): Promise<void> {
     await this.disconnect(false);
     this.transport = transport;
-    transport.onData(this.handleData);
-    transport.onClose(() => this.handleTransportClosed());
-    await transport.connect();
+    this.buffer = '';
+    this.clearPending();
+    transport.onData((chunk) => {
+      if (this.transport === transport) this.handleData(chunk);
+    });
+    transport.onClose(() => {
+      if (this.transport === transport) this.handleTransportClosed();
+    });
+    try {
+      await transport.connect();
+    } catch (err) {
+      if (this.transport === transport) this.transport = null;
+      throw err;
+    }
     this.setState({
       connected: true,
       transportName: transport.name,
@@ -307,7 +330,11 @@ class Machine {
     this.identifyTimer = window.setTimeout(() => {
       this.identifyTimer = null;
       this.dialectKnown = true;
+      // The board never saw the request, so its replies will never come.
+      this.clearPending();
     }, IDENTIFY_TIMEOUT_MS);
+    // GRBL answers the leading blank line as well.
+    IDENTIFY_COMMAND.split('\n').slice(0, -1).forEach((line) => this.expectReply(line));
     void this.writeRaw(IDENTIFY_COMMAND);
   }
 
@@ -317,21 +344,34 @@ class Machine {
     this.dialectKnown = true;
     if (dialect === this.dialect) return;
     this.dialect = dialect;
+    // xTool acknowledges polls too, so its console replies cannot be matched.
+    if (!this.job) this.clearPending();
     if (dialect === 'xtool') this.pushLog('info', 'Using xTool command set');
   }
 
   async disconnect(log = true): Promise<void> {
-    this.stopJob(false);
+    if (this.job) {
+      // The delayed reset of a normal stop would find the port closed, with the
+      // controller still burning what it has buffered.
+      this.endJob(false);
+      await this.writeRaw('!\x18');
+    } else if (this.resetTimer) {
+      await this.writeRaw('\x18');
+    }
+    this.cancelReset();
     this.stopPolling();
     if (this.identifyTimer) window.clearTimeout(this.identifyTimer);
     this.identifyTimer = null;
-    if (this.transport) {
+    const transport = this.transport;
+    // Detach first: closing on purpose is not a lost device.
+    this.transport = null;
+    this.clearPending();
+    if (transport) {
       try {
-        await this.transport.disconnect();
+        await transport.disconnect();
       } catch {
         /* ignore */
       }
-      this.transport = null;
       if (log) this.pushLog('info', 'Disconnected');
     }
     this.setState({
@@ -348,15 +388,16 @@ class Machine {
     if (!this.transport) return;
     this.transport = null;
     this.stopPolling();
-    this.job = null;
+    this.cancelReset();
+    if (this.identifyTimer) window.clearTimeout(this.identifyTimer);
+    this.identifyTimer = null;
+    if (this.job) this.endJob(false);
+    this.clearPending();
     this.setState({
       connected: false,
       transportName: '',
       isMock: false,
       status: 'disconnected',
-      jobActive: false,
-      jobPaused: false,
-      jobKind: null,
     });
     this.pushLog('error', 'Device disconnected');
   }
@@ -406,7 +447,8 @@ class Machine {
     if (line.toLowerCase().startsWith('error')) {
       this.pushLog('error', line);
       this.setState({ lastError: line });
-      if (this.job) {
+      const answered = this.takePending();
+      if (this.job && answered?.job !== false) {
         this.pushLog('error', 'Job aborted due to controller error');
         this.stopJob(false);
       }
@@ -416,6 +458,19 @@ class Machine {
       this.pushLog('error', line);
       this.setState({ status: 'alarm', lastError: line });
       if (this.job) this.stopJob(false);
+      this.clearPending();
+      return;
+    }
+    if (/^Grbl /.test(line)) {
+      // Start-up banner: the board has just reset and forgotten its buffer.
+      this.pushLog('in', line);
+      this.clearPending();
+      if (this.job) {
+        const message = 'Controller restarted during the job. Home or set the origin again.';
+        this.endJob(false);
+        this.pushLog('error', message);
+        this.setState({ lastError: message });
+      }
       return;
     }
     if (line.startsWith('[MSG:')) {
@@ -451,16 +506,15 @@ class Machine {
     }
 
     this.setState({ status, mpos, wpos, feed, spindle });
-    if (status === 'run' && this.job) {
-      // keep paused flag in sync if the controller resumes externally
+    // Idle well after the last command: whatever was not answered never will be.
+    if (hasState && status === 'idle' && !this.job && Date.now() - this.lastConsoleAt > 500) {
+      this.clearPending();
     }
   }
 
   private handleOk(): void {
-    if (this.pendingBytes.length > 0) {
-      this.ackedBytes += this.pendingBytes.shift()!;
-    }
-    if (this.job) {
+    const answered = this.takePending();
+    if (this.job && answered?.job) {
       this.job.acked += 1;
       if (this.job.acked >= this.job.total) {
         this.finishJob();
@@ -473,6 +527,32 @@ class Machine {
   // ---------------------------------------------------------------------
   // Sending
   // ---------------------------------------------------------------------
+
+  private expectReply(line: string, job = false): void {
+    if (!job) {
+      if (this.dialect === 'xtool') return;
+      this.lastConsoleAt = Date.now();
+    }
+    const size = line.length + 1;
+    this.pending.push({ size, job });
+    this.pendingBytes += size;
+  }
+
+  private takePending(): PendingLine | undefined {
+    const entry = this.pending.shift();
+    if (entry) this.pendingBytes -= entry.size;
+    return entry;
+  }
+
+  private clearPending(): void {
+    this.pending = [];
+    this.pendingBytes = 0;
+  }
+
+  private cancelReset(): void {
+    if (this.resetTimer) window.clearTimeout(this.resetTimer);
+    this.resetTimer = null;
+  }
 
   private async writeRaw(data: string): Promise<void> {
     if (!this.transport) return;
@@ -494,22 +574,13 @@ class Machine {
       return;
     }
     this.pushLog('out', line);
+    this.expectReply(line);
     void this.writeRaw(`${line}\n`);
   }
 
-<<<<<<< HEAD
   jog(dx: number, dy: number, feed = 1000, dz = 0): void {
     if (dx === 0 && dy === 0 && dz === 0) return;
-    const fmt = (value: number) => String(Math.round(value * 1000) / 1000);
-    const parts = ['$J=G91'];
-    if (dx !== 0) parts.push(`X${fmt(dx)}`);
-    if (dy !== 0) parts.push(`Y${fmt(dy)}`);
-    if (dz !== 0) parts.push(`Z${fmt(dz)}`);
-    parts.push(`F${Math.max(1, Math.round(feed))}`);
-    this.sendCommand(parts.join(' '));
-=======
-  jog(dx: number, dy: number, feed = 1000): void {
-    this.sendLines(jogLines(this.dialect, dx, dy, feed));
+    this.sendLines(jogLines(this.dialect, dx, dy, feed, dz));
   }
 
   /** Like sendCommand for a short program, written in one go. */
@@ -522,9 +593,11 @@ class Machine {
       this.pushLog('error', 'Wait for the current job to finish (use Pause/Stop)');
       return;
     }
-    lines.forEach((line) => this.pushLog('out', line));
+    lines.forEach((line) => {
+      this.pushLog('out', line);
+      this.expectReply(line);
+    });
     void this.writeRaw(lines.map((line) => `${line}\n`).join(''));
->>>>>>> upstream/main
   }
 
   home(): void {
@@ -568,6 +641,10 @@ class Machine {
       this.pushLog('error', 'A job is already running');
       return;
     }
+    if (this.resetTimer) {
+      this.pushLog('error', 'The controller is still stopping, try again in a moment');
+      return;
+    }
 
     this.job = {
       lines,
@@ -576,12 +653,10 @@ class Machine {
       acked: 0,
       startedAt: Date.now(),
       paused: false,
+      pausedAt: 0,
       kind,
       plan,
     };
-    this.pendingBytes = [];
-    this.sentBytes = 0;
-    this.ackedBytes = 0;
 
     this.setState({
       jobActive: true,
@@ -602,15 +677,13 @@ class Machine {
     const job = this.job;
     if (!job || !this.transport || job.paused) return;
 
-    while (
-      this.sentBytes - this.ackedBytes < RX_BUFFER &&
-      job.sent < job.total
-    ) {
+    while (job.sent < job.total) {
       const line = job.lines[job.sent];
-      job.sent += 1;
       const size = line.length + 1;
-      this.pendingBytes.push(size);
-      this.sentBytes += size;
+      // The whole line has to fit; one that never could goes out on its own.
+      if (this.pending.length > 0 && this.pendingBytes + size > RX_BUFFER) break;
+      job.sent += 1;
+      this.expectReply(line, true);
       if (job.sent <= 20 || job.sent % 50 === 0) {
         this.pushLog('out', line);
       }
@@ -628,7 +701,7 @@ class Machine {
   private updateProgress(): void {
     const job = this.job;
     if (!job) return;
-    const elapsed = (Date.now() - job.startedAt) / 1000;
+    const elapsed = this.jobSeconds(job);
     const progress = job.total > 0 ? job.acked / job.total : 0;
     const planned = job.plan?.timeSeconds ?? 0;
     const remaining =
@@ -641,36 +714,41 @@ class Machine {
     });
   }
 
+  /** Running time of a job, without the time spent paused. */
+  private jobSeconds(job: ActiveJob): number {
+    return ((job.paused ? job.pausedAt : Date.now()) - job.startedAt) / 1000;
+  }
+
   private finishJob(): void {
+    if (!this.job) return;
+    const seconds = this.jobSeconds(this.job);
+    this.endJob(true);
+    this.pushLog('info', `Job complete in ${seconds.toFixed(1)}s`);
+  }
+
+  /** Forget the active job and publish how it ended; sends nothing. */
+  private endJob(completed: boolean): void {
     const job = this.job;
     if (!job) return;
-    const seconds = (Date.now() - job.startedAt) / 1000;
+    const seconds = this.jobSeconds(job);
     this.job = null;
-    this.pendingBytes = [];
-    this.sentBytes = 0;
-    this.ackedBytes = 0;
+    this.clearPending();
     if (this.progressTimer) window.clearInterval(this.progressTimer);
     this.progressTimer = null;
     this.setState({
       jobActive: false,
       jobPaused: false,
       jobKind: null,
-      progress: 1,
-      elapsed: seconds,
+      progress: completed ? 1 : 0,
+      elapsed: completed ? seconds : 0,
       remaining: 0,
-      lastJob: {
-        kind: job.kind,
-        lines: job.total,
-        seconds,
-        at: Date.now(),
-        completed: true,
-      },
+      lastJob: { kind: job.kind, lines: job.total, seconds, at: Date.now(), completed },
     });
-    this.pushLog('info', `Job complete in ${seconds.toFixed(1)}s`);
   }
 
   pauseJob(): void {
     if (!this.job || this.job.paused) return;
+    this.job.pausedAt = Date.now();
     this.job.paused = true;
     void this.writeRaw('!');
     this.setState({ jobPaused: true, status: 'hold' });
@@ -679,6 +757,7 @@ class Machine {
 
   resumeJob(): void {
     if (!this.job || !this.job.paused) return;
+    this.job.startedAt += Date.now() - this.job.pausedAt;
     this.job.paused = false;
     void this.writeRaw('~');
     this.setState({ jobPaused: false });
@@ -688,31 +767,14 @@ class Machine {
 
   stopJob(log = true): void {
     if (!this.job) return;
-    const job = this.job;
-    this.job = null;
-    this.pendingBytes = [];
-    this.sentBytes = 0;
-    this.ackedBytes = 0;
+    this.endJob(false);
+    this.setState({ status: 'idle' });
     void this.writeRaw('!');
-    window.setTimeout(() => void this.writeRaw('\x18'), 120);
-    if (this.progressTimer) window.clearInterval(this.progressTimer);
-    this.progressTimer = null;
-    this.setState({
-      jobActive: false,
-      jobPaused: false,
-      jobKind: null,
-      progress: 0,
-      elapsed: 0,
-      remaining: 0,
-      status: 'idle',
-      lastJob: {
-        kind: job.kind,
-        lines: job.total,
-        seconds: (Date.now() - job.startedAt) / 1000,
-        at: Date.now(),
-        completed: false,
-      },
-    });
+    this.cancelReset();
+    this.resetTimer = window.setTimeout(() => {
+      this.resetTimer = null;
+      void this.writeRaw('\x18');
+    }, 120);
     if (log) this.pushLog('info', 'Job stopped');
   }
 }

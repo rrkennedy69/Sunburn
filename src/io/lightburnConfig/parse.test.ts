@@ -9,7 +9,7 @@ import {
   SAMPLE_RUIDA_LBDEV,
   encode,
 } from './fixtures';
-import { parseLbdev } from './lbdev';
+import { mapCutOrigin, parseLbdev } from './lbdev';
 import { parseLbprefs } from './lbprefs';
 import { parseLbset } from './lbset';
 import { unpackLbzip } from './lbzip';
@@ -18,6 +18,15 @@ import { mergeMaterials } from './apply';
 import { DEFAULT_MATERIALS } from '@/core/materials';
 
 describe('LightBurn .lbdev', () => {
+  it('maps every corner origin', () => {
+    expect([0, 1, 2, 3].map((n) => mapCutOrigin(n))).toEqual([
+      { origin: 'bottom-left' },
+      { origin: 'bottom-right' },
+      { origin: 'top-left' },
+      { origin: 'top-right' },
+    ]);
+  });
+
   it('reads a GRBL device profile', () => {
     const { devices, error } = parseLbdev(SAMPLE_LBDEV);
     expect(error).toBeUndefined();

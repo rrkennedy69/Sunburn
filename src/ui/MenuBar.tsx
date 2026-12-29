@@ -916,7 +916,7 @@ export function MenuBar() {
                 with LightBurn Software Inc.
               </p>
               <p className="hint">
-                SunBurn started from OpenBurn {`0.11.0`} by Santiago Leal (SJLS27), with
+                SunBurn started from OpenBurn by Santiago Leal (SJLS27) and follows it up to {`0.11.1`}, with
                 contributions from pkkid. OpenBurn is MIT licensed. This project keeps that
                 license.
               </p>

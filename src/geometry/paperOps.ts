@@ -1,6 +1,7 @@
 import paper from 'paper';
 import { Path as FabricPath, type FabricObject } from 'fabric';
 import type { BooleanOp } from '@/state/store';
+import { geometryBounds } from './bounds';
 import { clearPaperProject, ensurePaper } from './paperSetup';
 
 function collectPaths(item: paper.Item, out: paper.PathItem[]): void {
@@ -12,10 +13,33 @@ function collectPaths(item: paper.Item, out: paper.PathItem[]): void {
   if (Array.isArray(children)) children.forEach((child) => collectPaths(child, out));
 }
 
+function bakeTransforms(item: paper.Item): void {
+  item.applyMatrix = true;
+  item.children?.forEach(bakeTransforms);
+}
+
+/**
+ * Import an object at its place in the scene. `toSVG()` ignores the parent, so
+ * a multiple selection that was just resized or rotated has to be applied here.
+ */
+function importScene(obj: FabricObject): paper.Item {
+  const imported = paper.project.importSVG(obj.toSVG(), { expandShapes: true });
+  // Bake every transform into the points: callers only keep the paths inside.
+  bakeTransforms(imported);
+  if (obj.group) {
+    const [a, b, c, d, e, f] = obj.group.calcTransformMatrix();
+    imported.transform(new paper.Matrix(a, b, c, d, e, f));
+  }
+  const target = geometryBounds(obj);
+  imported.translate(
+    new paper.Point(target.left - imported.bounds.x, target.top - imported.bounds.y),
+  );
+  return imported;
+}
+
 function fabricToPaths(obj: FabricObject): paper.PathItem[] {
   ensurePaper();
-  const svg = obj.toSVG();
-  const imported = paper.project.importSVG(svg, { expandShapes: true });
+  const imported = importScene(obj);
   const paths: paper.PathItem[] = [];
   collectPaths(imported, paths);
   imported.remove();
@@ -78,6 +102,7 @@ export function booleanObjects(objects: FabricObject[], op: BooleanOp): BooleanR
   return { pathData };
 }
 
+/** Scene-space outline, with overlapping parts merged. */
 export function objectToPathData(obj: FabricObject): string | null {
   ensurePaper();
   clearPaperProject();
@@ -87,41 +112,15 @@ export function objectToPathData(obj: FabricObject): string | null {
   return pathData;
 }
 
-/**
- * Scene-space path data. Paper normalises imported SVG coordinates to the
- * origin, so we re-align the result to the source object's bounding box.
- */
-export function objectToScenePathData(obj: FabricObject): string | null {
-  const data = objectToPathData(obj);
-  if (!data) return null;
-  try {
-    ensurePaper();
-    const item = new paper.CompoundPath(data);
-    const bounds = item.bounds;
-    const target = obj.getBoundingRect();
-    item.translate(new paper.Point(target.left - bounds.x, target.top - bounds.y));
-    const out = item.pathData;
-    item.remove();
-    return out ?? null;
-  } catch {
-    return null;
-  }
-}
-
 /** Import a Fabric object's geometry as scene-space Paper items (holes kept). */
 export function objectToScenePathItems(obj: FabricObject): paper.PathItem[] {
   ensurePaper();
   clearPaperProject();
   try {
-    const svg = obj.toSVG();
-    const imported = paper.project.importSVG(svg, { expandShapes: true });
+    const imported = importScene(obj);
     const paths: paper.PathItem[] = [];
     collectPaths(imported, paths);
     if (paths.length === 0) return [];
-    const bounds = imported.bounds;
-    const target = obj.getBoundingRect();
-    const dx = target.left - bounds.x;
-    const dy = target.top - bounds.y;
     const out: paper.PathItem[] = [];
     for (const p of paths) {
       p.fillColor = new paper.Color('black');
@@ -131,7 +130,6 @@ export function objectToScenePathItems(obj: FabricObject): paper.PathItem[] {
       p.fillRule = 'evenodd';
       const cloned = p.clone({ insert: false }) as paper.PathItem;
       cloned.fillRule = 'evenodd';
-      cloned.translate(new paper.Point(dx, dy));
       out.push(cloned);
     }
     imported.remove();
@@ -151,15 +149,10 @@ export function objectToSceneCompoundPathData(obj: FabricObject): string | null 
   ensurePaper();
   clearPaperProject();
   try {
-    const imported = paper.project.importSVG(obj.toSVG(), { expandShapes: true });
+    const imported = importScene(obj);
     const paths: paper.PathItem[] = [];
     collectPaths(imported, paths);
     if (paths.length === 0) return null;
-
-    const bounds = imported.bounds;
-    const target = obj.getBoundingRect();
-    const dx = target.left - bounds.x;
-    const dy = target.top - bounds.y;
 
     const data = paths
       .map((p) => (p as unknown as { pathData?: string }).pathData ?? '')
@@ -169,7 +162,6 @@ export function objectToSceneCompoundPathData(obj: FabricObject): string | null 
 
     const item = new paper.CompoundPath(data);
     item.fillRule = 'evenodd';
-    item.translate(new paper.Point(dx, dy));
     const out = item.pathData ?? null;
     item.remove();
     return out;

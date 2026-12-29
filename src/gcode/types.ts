@@ -16,6 +16,11 @@ export interface PlanSegment {
   power?: number;
   /** Per-point power for raster engraving (same length as points). */
   powers?: number[];
+  /**
+   * Fill line whose `powers` only switch the beam off for overscan or ramp it at
+   * the ends. Previews draw it as a toolpath, not as image pixels.
+   */
+  hatch?: boolean;
   /** mm / min */
   feed?: number;
   /** Z height in mm (only used when the device has a Z axis) */

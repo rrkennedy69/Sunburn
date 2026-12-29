@@ -100,18 +100,21 @@ function readViewBox(
 
 /**
  * Rewrite the root `<svg>` so width/height match the viewBox extent (scale 1)
- * and report the physical size in millimetres. The caller applies that size
- * itself after parsing, which avoids Fabric's own DPI/viewBox double scaling.
+ * and report how many millimetres one user unit measures. The caller scales the
+ * artwork itself after parsing, which avoids Fabric's own DPI/viewBox double
+ * scaling. The size belongs to the page: artwork may cover only a part of it.
  */
 export interface SvgImportPrep {
   svg: string;
   widthMm: number | null;
   heightMm: number | null;
+  /** Millimetres per user unit; `null` when the file declares no size. */
+  scale: number | null;
 }
 
 export function prepareSvgForImport(svg: string): SvgImportPrep {
   const tagMatch = svg.match(/<svg\b[^>]*>/i);
-  if (!tagMatch) return { svg, widthMm: null, heightMm: null };
+  if (!tagMatch) return { svg, widthMm: null, heightMm: null, scale: null };
 
   const tag = tagMatch[0];
   const vb = readViewBox(tag);
@@ -122,22 +125,34 @@ export function prepareSvgForImport(svg: string): SvgImportPrep {
   const declaredHeight =
     lengthToMm(readAttr(tag, 'height')) ?? lengthToMm(readStyleProp(tag, 'height'));
 
-  const widthMm =
-    declaredWidth ?? (vb && vb.width > 0 ? (vb.width * MM_PER_INCH) / CSS_PX_PER_INCH : null);
-  const heightMm =
-    declaredHeight ?? (vb && vb.height > 0 ? (vb.height * MM_PER_INCH) / CSS_PX_PER_INCH : null);
-
+  const pxToMm = MM_PER_INCH / CSS_PX_PER_INCH;
   let next = bare;
   if (vb && vb.width > 0 && vb.height > 0) {
     // 1 user unit === 1 canvas unit while parsing; we scale afterwards.
     next = setAttr(next, 'width', fmt(vb.width));
     next = setAttr(next, 'height', fmt(vb.height));
-  } else if (declaredWidth && declaredHeight) {
-    next = setAttr(next, 'width', fmt(declaredWidth));
-    next = setAttr(next, 'height', fmt(declaredHeight));
+    // Like a browser: a missing side follows the ratio, a mismatch is fitted.
+    const scale = Math.min(
+      declaredWidth ? declaredWidth / vb.width : Infinity,
+      declaredHeight ? declaredHeight / vb.height : Infinity,
+    );
+    const unit = Number.isFinite(scale) ? scale : pxToMm;
+    return {
+      svg: svg.replace(tag, next),
+      widthMm: declaredWidth ?? vb.width * unit,
+      heightMm: declaredHeight ?? vb.height * unit,
+      scale: unit,
+    };
   }
 
-  return { svg: svg.replace(tag, next), widthMm, heightMm };
+  // Without a viewBox the coordinates are CSS pixels.
+  const sized = declaredWidth !== null && declaredHeight !== null;
+  return {
+    svg: svg.replace(tag, next),
+    widthMm: declaredWidth,
+    heightMm: declaredHeight,
+    scale: sized ? pxToMm : null,
+  };
 }
 
 

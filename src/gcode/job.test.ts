@@ -22,7 +22,7 @@ function makeImage(layerId: string): FabricImage {
   const el = document.createElement('img');
   Object.defineProperty(el, 'naturalWidth', { value: 100 });
   Object.defineProperty(el, 'naturalHeight', { value: 100 });
-  const image = new FabricImage(el, { left: 0, top: 0, scaleX: 1, scaleY: 1 });
+  const image = new FabricImage(el, { left: 0, top: 0, scaleX: 0.5, scaleY: 0.5 });
   image.set('layerId', layerId);
   return image;
 }

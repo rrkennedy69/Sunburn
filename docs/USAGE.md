@@ -45,13 +45,13 @@ Esta guía cubre el flujo completo: diseñar, asignar capas, previsualizar, cali
 | Elipse | `E` | Arrastrar desde la esquina |
 | Polígono | `P` | Lados configurables (por defecto 6) |
 | Texto | `T` | Clic y escribe; `Esc` termina |
-| Medir | `M` | Muestra la longitud en la barra de estado |
+| Medir | `M` | Muestra la longitud en la barra de estado; la línea desaparece al soltar y no se corta |
 
 - **Booleanos**: selecciona 2+ formas y usa los botones de unión/resta/intersección/exclusión o *Tools*.
 - **Campos numéricos**: *Shape Properties* permite escribir `X`, `Y`, `W`, `H` y el ángulo. `X`/`Y` son la esquina superior izquierda del bounding box de la selección y `W`/`H` su tamaño visible, también con objetos rotados.
 - **Candado de proporción**: el botón junto a `W`/`H` mantiene la relación de aspecto, tanto al escribir un valor como al arrastrar una esquina. Con el candado activo, `Shift` en una esquina estira libremente; con el candado desactivado, `Shift` fuerza la proporción.
 - **Offset**: *Tools → Offset Shapes…*; positivo expande, negativo contrae.
-- **Arrays**: *Tools → Grid Array…* / *Circular Array…*.
+- **Arrays**: *Tools → Grid Array…* / *Circular Array…*. En el circular el original se queda en su sitio, en el ángulo inicial, y las copias giran con su posición.
 - **Nodos**: convierte primero con *Tools → Convert to Path*, activa `N` y:
   - arrastra un **ancla** (círculo) para mover el punto;
   - arrastra un **asa** (cuadrado) para curvar el segmento; con el nodo `Symmetric` las dos asas se mueven juntas, con `Smooth` se mantienen colineales y con `Shift+Alt` al arrastrar un asa se rompe esa dependencia;
@@ -84,7 +84,7 @@ Cada color de la paleta es una capa (C00, C01, …).
   - Clic derecho en la cabecera: activar/desactivar todas, mostrar/ocultar todas, invertir, air assist, `Sort Cuts Last` y columnas visibles.
   - Clic derecho en una capa: aislar salida/visibilidad, **Select all shapes**, **Flash**, copiar/pegar ajustes y borrar.
 - Doble clic en una fila abre el **Cut Settings Editor** con pestañas **Common** y **Advanced**:
-  - **Common**: intervalo, líneas por pulgada, Z offset, Z step, kerf, perforación (Cut/Skip), bi-direccional, cross-hatch, overscan, ángulo de scan, fill grouping, image mode (Threshold/Ordered/Atkinson/Dither/Stucki/Jarvis/Newsprint/Halftone/Sketch/Grayscale), DPI, dot width, negative…
+  - **Common**: intervalo, líneas por pulgada, Z offset, Z step, kerf, perforación (Cut/Skip), bi-direccional, cross-hatch, overscan (el láser va apagado en ese tramo extra), ángulo de scan, fill grouping, image mode (Threshold/Ordered/Atkinson/Dither/Stucki/Jarvis/Newsprint/Halftone/Sketch/Grayscale), DPI, dot width, negative…
   - **Advanced**: pausas de inicio/fin, Cut Through, overcut, Lead-In/Lead-Out (longitud, ángulo, línea/arco), ramp length, flood fill y pass-through.
 - **Material Library** (panel derecho): presets rápidos de velocidad/potencia.
 
@@ -249,7 +249,7 @@ Para grabar una imagen, la capa debe estar en modo **Image**, con intervalo/pote
 *Tools → Apply Mask to Image*
 
 - Selecciona **una imagen** y **una o más formas cerradas** y aplícalo: la imagen queda recortada a la intersección con la máscara.
-- La forma de máscara se consume y la imagen enmascarada reemplaza a la original (se conservan capa y ajustes de imagen).
+- La forma de máscara se consume y la imagen enmascarada reemplaza a la original (se conservan capa, ajustes de imagen, posición y rotación).
 
 ---
 

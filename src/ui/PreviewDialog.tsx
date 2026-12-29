@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { formatDuration, type JobPlan, type PlanSegment, type Pt } from '@/gcode/types';
 import { Icon } from './icons';
 import { Modal } from './common';
 import { buildRasterGrid } from '@/gcode/rasterTexture';
-import { gridToTexture, polylinePath, rasterPowerCss, type LayerPaths } from './previewPaths';
+import { rasterRuns } from '@/gcode/rasterPreview';
+import { gridToTexture, polylinePath, rasterPowerCss } from './previewPaths';
+import { fitView, panBy, viewBoxOf, viewScale, zoomAt } from './previewView';
 
 interface Props {
   plan: JobPlan;
@@ -17,22 +19,90 @@ interface Props {
 /** Logical size of the preview viewport (CSS px). The SVG scales inside it. */
 const W = 780;
 const H = 500;
-const MIN_ZOOM = 0.1;
-/** Effectively unlimited: the SVG re-tessellates instead of magnifying pixels. */
-const MAX_ZOOM = 400;
 const ZOOM_STEP = 1.25;
+/** Stock colour of the bed, the same as in the workspace. */
+const BED_COLOR = '#f7f4ec';
+const DEFAULT_LAYER_COLOR = '#55595f';
 
-/** Renders per animation frame while a new reveal path is being composed. */
-const SEGMENTS_PER_FRAME = 4000;
+/**
+ * Segments per block. Finished blocks keep their path strings, so advancing the
+ * playhead only rebuilds the block it is in.
+ */
+const BLOCK_SIZE = 400;
+/** How many times the engraved picture is refreshed over a whole playback. */
+const RASTER_STEPS = 60;
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
-/** SVG `d` for one polyline (same rounding as the path builder). */
-function subPath(points: Pt[]): string {
-  return polylinePath(points);
+/** SVG `d` of what a cut segment burns; empty for image rows (see the texture). */
+function burntPath(seg: PlanSegment): string {
+  if (!seg.powers) return polylinePath(seg.points);
+  if (!seg.hatch) return '';
+  return rasterRuns(seg)
+    .map((run) => polylinePath(run.points))
+    .join('');
 }
+
+interface Block {
+  /** Toolpath per layer id. */
+  layers: [string, string][];
+  travel: string;
+}
+
+/** Collect the toolpaths and travel moves of `segments[from, to)`. */
+function buildBlock(segments: PlanSegment[], from: number, to: number): Block {
+  const layers = new Map<string, string[]>();
+  const travel: string[] = [];
+  let position = from > 0 ? segments[from - 1].points.at(-1) ?? null : null;
+  for (let i = from; i < to; i += 1) {
+    const seg = segments[i];
+    if (seg.points.length === 0) continue;
+    if (seg.kind === 'rapid') {
+      const target = seg.points[0];
+      if (position && Math.hypot(target.x - position.x, target.y - position.y) > 0.5) {
+        travel.push(polylinePath([position, target]));
+      }
+      position = target;
+      continue;
+    }
+    position = seg.points[seg.points.length - 1];
+    const d = burntPath(seg);
+    if (!d) continue;
+    const id = seg.layerId ?? '';
+    const bucket = layers.get(id);
+    if (bucket) bucket.push(d);
+    else layers.set(id, [d]);
+  }
+  return {
+    layers: [...layers].map(([id, paths]) => [id, paths.join('')]),
+    travel: travel.join(''),
+  };
+}
+
+/** Hairline toolpath; memoised so finished blocks are not touched again. */
+const Hairline = memo(function Hairline({
+  d,
+  color,
+  dash,
+}: {
+  d: string;
+  color: string;
+  dash?: string;
+}) {
+  // With a non-scaling stroke, width and dashes are screen pixels.
+  return (
+    <path
+      d={d}
+      fill="none"
+      stroke={color}
+      strokeWidth={1}
+      strokeDasharray={dash}
+      vectorEffect="non-scaling-stroke"
+    />
+  );
+});
 
 /**
  * Build the raster image texture for a plan up to `upTo` segments and encode it
@@ -74,16 +144,12 @@ export function PreviewDialog({ plan, bed, onClose, onSend, canSend, connectedNa
   const [playing, setPlaying] = useState(true);
   const [speed, setSpeed] = useState(10);
   const [showTravel, setShowTravel] = useState(true);
-  const [view, setView] = useState({ zoom: 1, panX: 0, panY: 0 });
+  const [view, setView] = useState(() => fitView(bed));
   const [dragging, setDragging] = useState(false);
   const viewRef = useRef(view);
   viewRef.current = view;
   const startRef = useRef(0);
   const svgRef = useRef<SVGSVGElement>(null);
-
-  const zoom = view.zoom;
-  const panX = view.panX;
-  const panY = view.panY;
 
   const colorByLayer = useMemo(() => {
     const map = new Map<string, string>();
@@ -131,85 +197,37 @@ export function PreviewDialog({ plan, bed, onClose, onSend, canSend, connectedNa
 
   const active = segmentAt(progress * totalWeight);
 
-  /**
-   * Static backdrop: everything up to (but excluding) the completed part.
-   * Rebuilt only when the plan, the travel toggle or the layer colours change —
-   * **not** on zoom, because the SVG scales itself.
-   */
-  const backdrop = useMemo(() => {
-    const byLayer = new Map<string, string[]>();
-    const travel: string[] = [];
-    let position: Pt | null = null;
-
-    for (let i = 0; i < active; i += 1) {
-      const seg = plan.segments[i];
-      if (!seg || seg.points.length === 0) continue;
-      if (seg.kind === 'rapid') {
-        const target = seg.points[0];
-        if (position) {
-          const dx = target.x - position.x;
-          const dy = target.y - position.y;
-          if (showTravel && dx * dx + dy * dy > 0.25) {
-            travel.push(`M${position.x} ${position.y}L${target.x} ${target.y}`);
-          }
-        }
-        position = target;
-        continue;
-      }
-      position = seg.points[seg.points.length - 1];
-      // Raster segments are drawn from their lit runs below, not as a line.
-      if (seg.powers) continue;
-      const layerId = seg.layerId ?? '';
-      const d = subPath(seg.points);
-      if (!d) continue;
-      const bucket = byLayer.get(layerId);
-      if (bucket) bucket.push(d);
-      else byLayer.set(layerId, [d]);
+  /** Whole job in blocks: drawn faintly as pending, brightly once cut. */
+  const blocks = useMemo(() => {
+    const out: Block[] = [];
+    for (let i = 0; i < plan.segments.length; i += BLOCK_SIZE) {
+      out.push(buildBlock(plan.segments, i, Math.min(plan.segments.length, i + BLOCK_SIZE)));
     }
+    return out;
+  }, [plan.segments]);
 
-    // Raster engraving is shown as a burnt-image texture (see `rasterTexture`),
-    // not as vector hairlines, so each scan line is a pixel of the picture
-    // instead of a 1 px stroke that averages the power away.
-
-    // Remaining (not yet cut) toolpaths, drawn faintly, per layer.
-    const pending = new Map<string, string[]>();
-    for (let i = active; i < plan.segments.length; i += 1) {
-      const seg = plan.segments[i];
-      if (!seg || seg.kind !== 'cut' || seg.points.length < 2) continue;
-      if (seg.powers) continue;
-      const layerId = seg.layerId ?? '';
-      const d = subPath(seg.points);
-      if (!d) continue;
-      const bucket = pending.get(layerId);
-      if (bucket) bucket.push(d);
-      else pending.set(layerId, [d]);
-    }
-
-    const toLayerPaths = (map: Map<string, string[]>): LayerPaths[] =>
-      [...map.entries()].map(([layerId, paths]) => ({
-        layerId,
-        color: colorByLayer.get(layerId) ?? '#d0d3d6',
-        chunks: [paths.join('')],
-      }));
-
-    return {
-      done: toLayerPaths(byLayer),
-      pending: toLayerPaths(pending),
-      travel: travel.join(''),
-    };
-  }, [plan.segments, active, showTravel, colorByLayer]);
+  const doneBlocks = Math.floor(active / BLOCK_SIZE);
+  const currentBlock = useMemo(
+    () => buildBlock(plan.segments, doneBlocks * BLOCK_SIZE, active),
+    [plan.segments, doneBlocks, active],
+  );
+  const layerColor = (id: string) => colorByLayer.get(id) ?? DEFAULT_LAYER_COLOR;
+  const cutSoFar = [...blocks.slice(0, doneBlocks), currentBlock];
 
   /**
-   * Rasterised image texture, revealed progressively. Rebuilt only when the
-   * playhead crosses a segment, mirroring `backdrop`. The grid + PNG encode is
-   * cheap enough (≤ `MAX_GRID_SIDE`² cells) to do synchronously per tick.
+   * Engraved picture so far. Encoding it is the costly part of playback, so it
+   * is refreshed a fixed number of times instead of once per scan line.
    */
-  const rasterTexture = useMemo(() => textureFor(plan, active), [plan, active]);
+  const rasterStep = Math.max(1, Math.ceil(plan.segments.length / RASTER_STEPS));
+  const rasterUpTo =
+    active >= plan.segments.length ? active : Math.floor(active / rasterStep) * rasterStep;
+  const rasterTexture = useMemo(() => textureFor(plan, rasterUpTo), [plan, rasterUpTo]);
 
   /** The full image, shown dimly before the playhead reaches it. */
   const pendingRasterTexture = useMemo(() => textureFor(plan, plan.segments.length), [plan]);
 
-  /** The segment currently under the head, cut up to the playhead fraction. */  const activeGeometry = useMemo(() => {
+  /** The segment currently under the head, cut up to the playhead fraction. */
+  const activeGeometry = useMemo(() => {
     const seg: PlanSegment | undefined = plan.segments[active];
     if (!seg || seg.points.length === 0) return null;
     if (seg.kind === 'rapid') {
@@ -231,7 +249,7 @@ export function PreviewDialog({ plan, bed, onClose, onSend, canSend, connectedNa
       return {
         d: `M${from.x} ${from.y}L${head.x} ${head.y}`,
         head,
-        color: '#ffbe6e',
+        color: '#e07b00',
         dashed: true,
       };
     }
@@ -264,10 +282,18 @@ export function PreviewDialog({ plan, bed, onClose, onSend, canSend, connectedNa
       }
     }
     return {
-      d: subPath(pts),
+      // Overscan and blank pixels are passed with the beam off.
+      d: seg.powers
+        ? rasterRuns({ points: pts, powers: seg.powers })
+            .map((run) => polylinePath(run.points))
+            .join('')
+        : polylinePath(pts),
       head,
       // Raster engraving is toned by power; vector cuts keep the layer colour.
-      color: seg.powers ? rasterPowerCss(seg.power ?? 100) : colorByLayer.get(seg.layerId ?? '') ?? '#e8eaec',
+      color:
+        seg.powers && !seg.hatch
+          ? rasterPowerCss(seg.power ?? 100)
+          : colorByLayer.get(seg.layerId ?? '') ?? DEFAULT_LAYER_COLOR,
       dashed: false,
     };
   }, [plan.segments, active, weights, cumulative, progress, totalWeight, colorByLayer]);
@@ -284,52 +310,17 @@ export function PreviewDialog({ plan, bed, onClose, onSend, canSend, connectedNa
 
   // --- view helpers -------------------------------------------------------
 
-  /** Screen (CSS px) → world (mm) for the current viewBox. */
-  const toWorld = useCallback(
-    (sx: number, sy: number): Pt => {
-      const vbW = bed.width / zoom;
-      const vbH = bed.height / zoom;
-      const vbX = (bed.width - vbW) / 2 - panX / zoom;
-      const vbY = (bed.height - vbH) / 2 - panY / zoom;
-      return {
-        x: vbX + (sx / W) * vbW,
-        y: vbY + (sy / H) * vbH,
-      };
-    },
-    [bed.width, bed.height, zoom, panX, panY],
-  );
-
-  const applyZoomAt = useCallback(
-    (nextZoomInput: number, cx: number, cy: number) => {
-      const v = viewRef.current;
-      const nextZoom = clamp(nextZoomInput, MIN_ZOOM, MAX_ZOOM);
-      if (Math.abs(nextZoom - v.zoom) < 1e-9) return;
-      const world = toWorld(cx, cy);
-      // Keep `world` under the cursor after the zoom change.
-      const nextPanX = ((world.x - bed.width / 2) * nextZoom) * -1 + (W / 2 - cx) * 0;
-      const nextPanY = ((world.y - bed.height / 2) * nextZoom) * -1;
-      const next = {
-        zoom: nextZoom,
-        panX: -((cx / W - 0.5) * (bed.width / nextZoom) + world.x - bed.width / 2) * nextZoom,
-        panY: nextPanY,
-      };
-      void nextPanX;
-      viewRef.current = next;
-      setView(next);
-    },
-    [bed.width, bed.height, toWorld],
-  );
-
-  const zoomBy = useCallback(
-    (factor: number) => applyZoomAt(viewRef.current.zoom * factor, W / 2, H / 2),
-    [applyZoomAt],
-  );
-
-  const resetView = useCallback(() => {
-    const next = { zoom: 1, panX: 0, panY: 0 };
+  const moveView = useCallback((next: typeof view) => {
     viewRef.current = next;
     setView(next);
   }, []);
+
+  const zoomBy = (factor: number) =>
+    moveView(
+      zoomAt(viewRef.current, factor, { x: W / 2, y: H / 2 }, bed, { width: W, height: H }),
+    );
+
+  const resetView = () => moveView(fitView(bed));
 
   // Wheel zoom anchored at the cursor (native listener so preventDefault works).
   useEffect(() => {
@@ -339,14 +330,13 @@ export function PreviewDialog({ plan, bed, onClose, onSend, canSend, connectedNa
       e.preventDefault();
       const rect = svg.getBoundingClientRect();
       if (rect.width === 0 || rect.height === 0) return;
-      const cx = ((e.clientX - rect.left) * W) / rect.width;
-      const cy = ((e.clientY - rect.top) * H) / rect.height;
+      const cursor = { x: e.clientX - rect.left, y: e.clientY - rect.top };
       const factor = e.deltaY < 0 ? 1.1 : 1 / 1.1;
-      applyZoomAt(viewRef.current.zoom * factor, cx, cy);
+      moveView(zoomAt(viewRef.current, factor, cursor, bed, rect));
     };
     svg.addEventListener('wheel', onWheel, { passive: false });
     return () => svg.removeEventListener('wheel', onWheel);
-  }, [applyZoomAt]);
+  }, [bed, moveView]);
 
   // Drag to pan, coalesced to one state update per animation frame.
   useEffect(() => {
@@ -362,12 +352,12 @@ export function PreviewDialog({ plan, bed, onClose, onSend, canSend, connectedNa
     const flush = () => {
       frame = 0;
       if (accX === 0 && accY === 0) return;
-      const v = viewRef.current;
-      const next = { ...v, panX: v.panX + accX, panY: v.panY + accY };
+      const rect = svg.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        moveView(panBy(viewRef.current, accX, accY, bed, rect));
+      }
       accX = 0;
       accY = 0;
-      viewRef.current = next;
-      setView(next);
     };
     const schedule = () => {
       if (frame) return;
@@ -411,293 +401,9 @@ export function PreviewDialog({ plan, bed, onClose, onSend, canSend, connectedNa
       svg.removeEventListener('pointercancel', onPointerUp);
       svg.removeEventListener('auxclick', onAuxClick);
     };
-  }, []);
+  }, [bed, moveView]);
 
-<<<<<<< HEAD
-  // Build the static backdrop (bed, dim toolpaths, travel moves). It is cached
-  // in *world* coordinates, so panning and zooming only re-composite it with a
-  // new transform instead of re-stroking the whole plan.
-  useEffect(() => {
-    const { ctx } = scratch(bgRef);
-    if (!ctx) return;
-
-    ctx.clearRect(0, 0, W, H);
-    ctx.fillStyle = '#26282c';
-    ctx.fillRect(0, 0, W, H);
-
-    ctx.fillStyle = '#f7f4ec';
-    ctx.strokeStyle = '#55595f';
-    ctx.lineWidth = 1;
-    ctx.fillRect(0, 0, bed.width, bed.height);
-    ctx.strokeRect(0.5, 0.5, bed.width, bed.height);
-
-    // grid
-    ctx.strokeStyle = 'rgba(255,255,255,0.05)';
-    const step = 10;
-    ctx.beginPath();
-    for (let x = 0; x <= bed.width; x += step) {
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, bed.height);
-    }
-    for (let y = 0; y <= bed.height; y += step) {
-      ctx.moveTo(0, y);
-      ctx.lineTo(bed.width, y);
-    }
-    ctx.stroke();
-
-    // travel (machine path between cuts). Two world points closer than half a
-    // screen pixel are not worth a dashed stroke.
-    if (showTravel) {
-      ctx.strokeStyle = 'rgba(210,150,80,0.45)';
-      ctx.setLineDash([4, 4]);
-      ctx.lineWidth = 1;
-      let position: Pt | null = null;
-      ctx.beginPath();
-      for (const seg of plan.segments) {
-        if (seg.points.length === 0) continue;
-        if (seg.kind === 'rapid') {
-          const target = seg.points[0];
-          if (position) {
-            const dx = target.x - position.x;
-            const dy = target.y - position.y;
-            if (dx * dx + dy * dy > 0.25) {
-              ctx.moveTo(position.x, position.y);
-              ctx.lineTo(target.x, target.y);
-            }
-          }
-          position = target;
-        } else {
-          position = seg.points[seg.points.length - 1];
-        }
-      }
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-
-    // dim full toolpaths. Raster segments are not strokes: they engrave
-    // isolated pixels, so drawing the whole scan line would paint a solid
-    // black block. Their dimmed version is rendered as a low-alpha bitmap.
-    ctx.lineWidth = 1;
-    for (const seg of plan.segments) {
-      if (seg.kind !== 'cut' || seg.powers) continue;
-      ctx.strokeStyle = colorByLayer.get(seg.layerId ?? '') ?? '#d0d3d6';
-      ctx.globalAlpha = 0.32;
-      ctx.beginPath();
-      seg.points.forEach((pt, i) => {
-        if (i === 0) ctx.moveTo(pt.x, pt.y);
-        else ctx.lineTo(pt.x, pt.y);
-      });
-      ctx.stroke();
-    }
-    ctx.globalAlpha = 1;
-
-    // Pre-render the engraved image at full opacity, in world units. The
-    // backdrop draws it dimmed; the playhead reveal composites the same layer
-    // at full strength, so an image is never limited to the backdrop opacity.
-    const raster = renderRasterLayer(plan, bed.width, bed.height);
-    rasterRef.current = raster;
-    if (raster) {
-      ctx.globalAlpha = RASTER_BACKDROP_ALPHA;
-      // The layer covers the whole bed (plus padding), in world units.
-      ctx.drawImage(raster, -RASTER_PAD, -RASTER_PAD, bed.width + RASTER_PAD * 2, bed.height + RASTER_PAD * 2);
-      ctx.globalAlpha = 1;
-    }
-    // The caches hold screen-space pixels: a new backdrop invalidates them.
-    cacheRef.current = null;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [plan, showTravel, bed.width, bed.height, colorByLayer]);
-
-  const draw = (value: number) => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    ctx.clearRect(0, 0, W, H);
-    if (bgRef.current) {
-      // The backdrop is cached in world space: only the bed origin moves.
-      ctx.drawImage(
-        bgRef.current,
-        0,
-        0,
-        bed.width,
-        bed.height,
-        offsetX,
-        offsetY,
-        bed.width * scale,
-        bed.height * scale,
-      );
-    }
-
-    const target = value * totalWeight;
-    const prev = cacheRef.current;
-    const reveal = revealCount(rasterIndex, value);
-    const done = scratch(doneRef);
-    const revealLayer = scratch(revealRef);
-    if (!done.ctx || !revealLayer.ctx) return;
-
-    // Going backwards: drop whatever was painted past the playhead.
-    const rewind =
-      !prev ||
-      prev.done > segmentAt(target) ||
-      reveal.done < prev.revealDone ||
-      (reveal.done === prev.revealDone && reveal.frac < prev.revealFrac);
-    if (rewind) {
-      done.ctx.clearRect(0, 0, W, H);
-      revealLayer.ctx.clearRect(0, 0, W, H);
-    }
-
-    const startAt = rewind ? 0 : prev.done;
-    const fromRow = rewind ? 0 : prev.revealDone;
-
-    // Raster: copy only the rows revealed since the previous frame.
-    const layer = rasterRef.current;
-    if (layer) {
-      const boxes = boxesForView();
-      copyRevealedRows(
-        revealLayer.ctx,
-        layer,
-        boxes,
-        rasterIndex.rows,
-        fromRow,
-        reveal.done,
-        reveal.frac,
-      );
-    }
-
-    // Vector: add only the segments completed since the previous frame.
-    for (let i = startAt; i < plan.segments.length; i += 1) {
-      if (cumulative[i + 1] > target + 1e-9) break;
-      const seg = plan.segments[i];
-      if (seg.kind !== 'cut' || seg.powers || seg.points.length < 2) continue;
-      done.ctx.strokeStyle = colorByLayer.get(seg.layerId ?? '') ?? '#e8eaec';
-      done.ctx.lineWidth = 1;
-      done.ctx.beginPath();
-      for (let k = 0; k < seg.points.length; k += 1) {
-        const s = toScreen(seg.points[k]);
-        if (k === 0) done.ctx.moveTo(s.x, s.y);
-        else done.ctx.lineTo(s.x, s.y);
-      }
-      done.ctx.stroke();
-    }
-
-    // Composite the cached layers, then paint only the active segment.
-    ctx.drawImage(done.canvas, 0, 0);
-    if (layer) ctx.drawImage(revealLayer.canvas, 0, 0);
-
-    let head: Pt | null = null;
-    let position: Pt | null = null;
-    const active = segmentAt(target);
-    const seg: PlanSegment | undefined = plan.segments[active];
-
-    ctx.lineWidth = 1;
-    if (seg && seg.points.length > 0 && cumulative[active] <= target + 1e-9) {
-      const w = weights[active] ?? 0;
-      const frac = w > 0 ? clamp((target - cumulative[active]) / w, 0, 1) : 0;
-      if (seg.kind === 'cut') {
-        if (seg.powers) {
-          // The row is already revealed sideways by `copyRevealedRows`.
-          head = interpolatePoint(seg.points, frac);
-        } else {
-          ctx.strokeStyle = colorByLayer.get(seg.layerId ?? '') ?? '#e8eaec';
-          ctx.beginPath();
-          const remaining = polyLength(seg.points) * frac;
-          let walked = 0;
-          let started = false;
-          for (let k = 0; k < seg.points.length; k += 1) {
-            const s = toScreen(seg.points[k]);
-            if (k === 0) {
-              ctx.moveTo(s.x, s.y);
-              started = true;
-              continue;
-            }
-            const prevPt = seg.points[k - 1];
-            const stepLen = Math.hypot(seg.points[k].x - prevPt.x, seg.points[k].y - prevPt.y);
-            if (walked + stepLen <= remaining) {
-              ctx.lineTo(s.x, s.y);
-              walked += stepLen;
-            } else {
-              const t = stepLen > 0 ? (remaining - walked) / stepLen : 0;
-              const px = prevPt.x + (seg.points[k].x - prevPt.x) * t;
-              const py = prevPt.y + (seg.points[k].y - prevPt.y) * t;
-              const sp = toScreen({ x: px, y: py });
-              ctx.lineTo(sp.x, sp.y);
-              head = { x: px, y: py };
-              break;
-            }
-          }
-          if (started) ctx.stroke();
-          if (!head) head = seg.points[seg.points.length - 1];
-        }
-      } else {
-        // Moving through a travel move: interpolate the head position.
-        for (let i = active - 1; i >= 0; i -= 1) {
-          const p = plan.segments[i].points;
-          if (p.length > 0) {
-            position = p[p.length - 1];
-            break;
-          }
-        }
-        const to = seg.points[0];
-        const from = position ?? to;
-        const px = from.x + (to.x - from.x) * frac;
-        const py = from.y + (to.y - from.y) * frac;
-        head = { x: px, y: py };
-        const a = toScreen(from);
-        const b = toScreen({ x: px, y: py });
-        ctx.strokeStyle = 'rgba(255,190,110,0.85)';
-        ctx.setLineDash([4, 3]);
-        ctx.beginPath();
-        ctx.moveTo(a.x, a.y);
-        ctx.lineTo(b.x, b.y);
-        ctx.stroke();
-        ctx.setLineDash([]);
-      }
-    }
-    if (!head) {
-      for (let i = Math.min(active, plan.segments.length - 1); i >= 0; i -= 1) {
-        const p = plan.segments[i]?.points;
-        if (p && p.length > 0) {
-          head = p[p.length - 1];
-          break;
-        }
-      }
-    }
-
-    cacheRef.current = { done: active, revealDone: reveal.done, revealFrac: reveal.frac };
-
-    if (head) {
-      const s = toScreen(head);
-      ctx.strokeStyle = '#ffb357';
-      ctx.fillStyle = 'rgba(255,179,87,0.25)';
-      ctx.beginPath();
-      ctx.arc(s.x, s.y, 6, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(s.x - 10, s.y);
-      ctx.lineTo(s.x + 10, s.y);
-      ctx.moveTo(s.x, s.y - 10);
-      ctx.lineTo(s.x, s.y + 10);
-      ctx.stroke();
-    }
-  };
-
-  // Pan/zoom only re-composites the caches: invalidate them and repaint once.
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    cacheRef.current = null;
-    draw(progress);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [offsetX, offsetY, scale]);
-
-  useEffect(() => {
-    draw(progress);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [progress]);
-=======
   // --- playback -----------------------------------------------------------
->>>>>>> upstream/main
 
   useEffect(() => {
     if (!playing) return;
@@ -724,14 +430,8 @@ export function PreviewDialog({ plan, bed, onClose, onSend, canSend, connectedNa
     setPlaying(true);
   };
 
-  // viewBox in world units: zoom scales the box, not the pixels.
-  const vbW = bed.width / zoom;
-  const vbH = bed.height / zoom;
-  const vbX = (bed.width - vbW) / 2 - panX / zoom;
-  const vbY = (bed.height - vbH) / 2 - panY / zoom;
-  const viewBox = `${vbX} ${vbY} ${vbW} ${vbH}`;
-  /** Stroke widths are in world units so they stay 1 px on screen at any zoom. */
-  const px = vbW / W;
+  /** One screen pixel in millimetres, for marks that keep their screen size. */
+  const px = 1 / viewScale(view, bed, { width: W, height: H });
 
   const gridStep = 10;
 
@@ -760,7 +460,7 @@ export function PreviewDialog({ plan, bed, onClose, onSend, canSend, connectedNa
         <div>
           <svg
             ref={svgRef}
-            viewBox={viewBox}
+            viewBox={viewBoxOf(view, bed)}
             preserveAspectRatio="xMidYMid meet"
             width={W}
             height={H}
@@ -776,20 +476,20 @@ export function PreviewDialog({ plan, bed, onClose, onSend, canSend, connectedNa
               touchAction: 'none',
             }}
           >
-            <title>Rueda: zoom · Arrastrar (izq./central): mover</title>
+            <title>Scroll to zoom, drag to move</title>
             {/* Bed */}
             <rect
               x={0}
               y={0}
               width={bed.width}
               height={bed.height}
-              fill="#303236"
+              fill={BED_COLOR}
               stroke="#55595f"
-              strokeWidth={px}
+              strokeWidth={1}
               vectorEffect="non-scaling-stroke"
             />
             {/* Grid */}
-            <g stroke="rgba(255,255,255,0.05)" strokeWidth={px} vectorEffect="non-scaling-stroke">
+            <g stroke="rgba(0,0,0,0.07)" strokeWidth={px}>
               {Array.from({ length: Math.floor(bed.width / gridStep) + 1 }, (_, i) => (
                 <line
                   key={`vx${i}`}
@@ -812,7 +512,7 @@ export function PreviewDialog({ plan, bed, onClose, onSend, canSend, connectedNa
 
             {/* Rasterised image: dim as pending, then the burn itself is revealed
                 as the playhead runs. */}
-            {pendingRasterTexture && !rasterTexture && (
+            {pendingRasterTexture && active < plan.segments.length && (
               <image
                 href={pendingRasterTexture.url}
                 x={pendingRasterTexture.bbox.minX}
@@ -834,68 +534,43 @@ export function PreviewDialog({ plan, bed, onClose, onSend, canSend, connectedNa
               />
             )}
 
-            {/* Travel moves */}
-            {showTravel && (
-              <path
-                d={backdrop.travel}
-                fill="none"
-                stroke="rgba(210,150,80,0.45)"
-                strokeWidth={px}
-                strokeDasharray={`${4 * px} ${4 * px}`}
-                vectorEffect="non-scaling-stroke"
-              />
-            )}
-
-            {/* Not yet cut: faint toolpaths */}
+            {/* The whole job, faint, under what has been cut so far */}
             <g opacity={0.32}>
-              {backdrop.pending.map((layer) =>
-                layer.chunks.map((d, i) => (
-                  <path
-                    key={`p-${layer.layerId}-${i}`}
-                    d={d}
-                    fill="none"
-                    stroke={layer.color}
-                    strokeWidth={px}
-                    vectorEffect="non-scaling-stroke"
-                  />
+              {blocks.flatMap((block, b) =>
+                block.layers.map(([id, d]) => (
+                  <Hairline key={`p${b}-${id}`} d={d} color={layerColor(id)} />
                 )),
               )}
             </g>
-
-            {/* Already cut */}
-            {backdrop.done.map((layer) =>
-              layer.chunks.map((d, i) => (
-                <path
-                  key={`d-${layer.layerId}-${i}`}
-                  d={d}
-                  fill="none"
-                  stroke={layer.color}
-                  strokeWidth={px}
-                  vectorEffect="non-scaling-stroke"
-                />
+            {showTravel &&
+              cutSoFar.map((block, b) =>
+                block.travel ? (
+                  <Hairline key={`t${b}`} d={block.travel} color="rgba(190,120,40,0.55)" dash="4 4" />
+                ) : null,
+              )}
+            {cutSoFar.flatMap((block, b) =>
+              block.layers.map(([id, d]) => (
+                <Hairline key={`d${b}-${id}`} d={d} color={layerColor(id)} />
               )),
             )}
 
             {/* Active segment */}
-            {activeGeometry && (
-              <path
+            {activeGeometry && (!activeGeometry.dashed || showTravel) && (
+              <Hairline
                 d={activeGeometry.d}
-                fill="none"
-                stroke={activeGeometry.color}
-                strokeWidth={px}
-                strokeDasharray={activeGeometry.dashed ? `${4 * px} ${3 * px}` : undefined}
-                vectorEffect="non-scaling-stroke"
+                color={activeGeometry.color}
+                dash={activeGeometry.dashed ? '4 3' : undefined}
               />
             )}
 
             {/* Laser head */}
             {headPosition && (
-              <g stroke="#ffb357" fill="none" strokeWidth={px} vectorEffect="non-scaling-stroke">
+              <g stroke="#e07b00" fill="none" strokeWidth={1.5 * px}>
                 <circle
                   cx={headPosition.x}
                   cy={headPosition.y}
                   r={6 * px}
-                  fill="rgba(255,179,87,0.25)"
+                  fill="rgba(224,123,0,0.25)"
                 />
                 <line
                   x1={headPosition.x - 10 * px}
@@ -956,52 +631,74 @@ export function PreviewDialog({ plan, bed, onClose, onSend, canSend, connectedNa
             </label>
             <span style={{ width: 1, height: 18, background: '#3a3d42' }} />
             <button className="btn" title="Zoom out" onClick={() => zoomBy(1 / ZOOM_STEP)}>
-              −
+              <Icon name="zoom-out" size={12} />
             </button>
             <button className="btn" title="Zoom in" onClick={() => zoomBy(ZOOM_STEP)}>
-              +
+              <Icon name="zoom-in" size={12} />
             </button>
-            <button className="btn" title="Reset view" onClick={resetView}>
-              Fit
+            <button className="btn" title="Fit bed" onClick={resetView}>
+              <Icon name="zoom-page" size={12} />
             </button>
             <span style={{ minWidth: 44, textAlign: 'right', opacity: 0.7 }}>
-              {zoom.toFixed(1)}×
+              {Math.round(view.zoom * 100)}%
             </span>
           </div>
         </div>
 
-        <aside style={{ width: 220, display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <div>
-            <div style={{ opacity: 0.6, fontSize: 11 }}>Estimated time</div>
-            <div style={{ fontSize: 20 }}>{formatDuration(plan.timeSeconds)}</div>
+        <div style={{ width: 210, flex: '0 0 210px' }}>
+          <h4 style={{ margin: '0 0 8px' }}>Job summary</h4>
+          <div className="summary-row">
+            <span>Est. time</span>
+            <strong>{formatDuration(plan.timeSeconds)}</strong>
           </div>
-          <div>
-            <div style={{ opacity: 0.6, fontSize: 11 }}>Layers</div>
-            {plan.layerStats.map((s) => (
-              <div
-                key={s.layerId}
-                style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}
-              >
-                <span
-                  style={{
-                    width: 10,
-                    height: 10,
-                    borderRadius: 2,
-                    background: s.color,
-                    display: 'inline-block',
-                  }}
-                />
-                <span style={{ flex: 1 }}>{s.name}</span>
-                <span style={{ opacity: 0.6 }}>{formatDuration(s.seconds)}</span>
-              </div>
-            ))}
+          <div className="summary-row">
+            <span>Cut length</span>
+            <strong>{(plan.cutDistance / 1000).toFixed(2)} m</strong>
           </div>
-          {plan.warnings.length > 0 && (
-            <div style={{ fontSize: 11, opacity: 0.75 }}>
-              {plan.warnings.length} warning{plan.warnings.length === 1 ? '' : 's'}
+          <div className="summary-row">
+            <span>Travel</span>
+            <strong>{(plan.rapidDistance / 1000).toFixed(2)} m</strong>
+          </div>
+          <div className="summary-row">
+            <span>GCode lines</span>
+            <strong>{plan.lineCount.toLocaleString()}</strong>
+          </div>
+          <div className="summary-row">
+            <span>Paths</span>
+            <strong>{plan.layerStats.reduce((n, s) => n + s.segments, 0)}</strong>
+          </div>
+
+          <h4 style={{ margin: '12px 0 6px' }}>Layers</h4>
+          {plan.layerStats.length === 0 && <p className="hint">No output layers.</p>}
+          {plan.layerStats.map((s) => (
+            <div key={s.layerId} className="summary-row">
+              <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                <span className="layer-swatch" style={{ background: s.color, width: 10, height: 10 }} />
+                {s.name}
+              </span>
+              <span className="hint">{formatDuration(s.seconds)}</span>
             </div>
+          ))}
+
+          {plan.warnings.length > 0 && (
+            <>
+              <h4 style={{ margin: '12px 0 6px', color: 'var(--yellow)' }}>Warnings</h4>
+              <ul className="hint" style={{ paddingLeft: 14, margin: 0 }}>
+                {plan.warnings.slice(0, 6).map((w, i) => (
+                  <li key={i} style={{ marginBottom: 3 }}>
+                    {w}
+                  </li>
+                ))}
+              </ul>
+            </>
           )}
-        </aside>
+
+          {!canSend && (
+            <p className="hint" style={{ marginTop: 10 }}>
+              Connect a device in the Laser panel to send this job directly.
+            </p>
+          )}
+        </div>
       </div>
     </Modal>
   );

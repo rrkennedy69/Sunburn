@@ -45,7 +45,8 @@ export function buildRasterGrid(plan: JobPlan, upTo?: number): RasterGrid | null
   const raster: PlanSegment[] = [];
   for (let idx = 0; idx < limit; idx += 1) {
     const seg = plan.segments[idx];
-    if (seg.kind === 'cut' && seg.powers && seg.powers.length > 0 && seg.points.length > 1) {
+    if (seg.kind !== 'cut' || seg.hatch) continue;
+    if (seg.powers && seg.powers.length > 0 && seg.points.length > 1) {
       raster.push(seg);
     }
   }
