@@ -56,15 +56,52 @@ declare global {
     clear(): Promise<OpenBurnRecentFile[]>;
   }
 
+  interface OpenBurnSerialPortChoice {
+    portId: string;
+    /** OS name: /dev/ttyUSB0, COM3, /dev/cu.usbserial-1410… */
+    name: string;
+    description: string;
+    usb: boolean;
+  }
+
+  interface OpenBurnSerialPortRequest {
+    requestId: number;
+    ports: OpenBurnSerialPortChoice[];
+    recommendedId: string | null;
+  }
+
+  interface OpenBurnSerialApi {
+    onChoosePort(callback: (request: OpenBurnSerialPortRequest) => void): () => void;
+    choosePort(requestId: number, portId: string | null): void;
+  }
+
+  interface OpenBurnFontEntry {
+    family: string;
+    style: 'regular' | 'bold' | 'italic' | 'bold italic';
+    file: string;
+  }
+
+  interface OpenBurnFontsApi {
+    /** Every face the OS exposes; `error` explains an empty list. */
+    list(): Promise<{ fonts: OpenBurnFontEntry[]; error?: string }>;
+    /** Base64 of a font file, limited to paths returned by `list()`. */
+    read(file: string): Promise<string>;
+  }
+
   interface OpenBurnFileApi {
     openFile(filters?: { name: string; extensions: string[] }[]): Promise<string | null>;
     saveFile(options?: {
       defaultPath?: string;
       filters?: { name: string; extensions: string[] }[];
     }): Promise<string | null>;
+    /** Paths the user just approved (drag & drop); required before `readFile`. */
+    approvePaths(paths: string[]): Promise<void>;
+    /** Answers the main process asking about a dropped path; returns an unsubscribe. */
+    onPathConfirm(handler: (filePath: string) => boolean): () => void;
     readFile(filePath: string, encoding?: string): Promise<string>;
     readBinary(filePath: string): Promise<{ data: string; mime?: string }>;
     readAppAsset(relativePath: string): Promise<string>;
+    fonts: OpenBurnFontsApi;
     readClipboard(): Promise<{
       text?: string;
       html?: string;
@@ -77,6 +114,7 @@ declare global {
     autosave: OpenBurnAutosaveApi;
     recent: OpenBurnRecentApi;
     updater?: OpenBurnUpdaterApi;
+    serial?: OpenBurnSerialApi;
     platform: string;
     isElectron: boolean;
   }

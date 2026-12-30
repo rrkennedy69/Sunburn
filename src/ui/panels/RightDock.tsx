@@ -1,3 +1,4 @@
+import { formatSize } from '@/core/units';
 import { useEffect, useRef, useState } from 'react';
 import { store, useAppState } from '@/state/store';
 import { PALETTE_COLORS, type LayerDef } from '@/types/document';
@@ -5,7 +6,7 @@ import { machine, useMachine, type MachineStatus } from '@/serial/machine';
 import { formatDuration } from '@/gcode/types';
 import { OptimizationDialog } from './OptimizationDialog';
 import { Icon } from '../icons';
-import { Field, Modal, NumberField, Panel, ToolButton, useUnits, useWorkspace } from '../common';
+import { Field, Modal, NumberField, OriginSelect, Panel, ToolButton, useUnits, useWorkspace } from '../common';
 import { CutsLayersPanel } from './CutsLayersPanel';
 import {
   MATERIALS_UPDATED_EVENT,
@@ -411,9 +412,9 @@ function LaserPanel() {
       if (port === 'mock') {
         await machine.connectMock();
       } else if (port === 'auto') {
-        await machine.connectSerial(device.baudRate);
+        await machine.connectSerial(device.baudRate, undefined, device.firmware);
       } else {
-        await machine.connectSerial(device.baudRate, Number(port));
+        await machine.connectSerial(device.baudRate, Number(port), device.firmware);
       }
     } catch (e) {
       setError((e as Error).message);
@@ -579,18 +580,14 @@ function LaserPanel() {
         </button>
         <div className="field-row">
           <span className="field-label">Origin</span>
-          <select
-            className="input"
+          <OriginSelect
+            compact
             value={device.origin}
-            onChange={(e) => store.updateDevice({ origin: e.target.value as 'bottom-left' | 'top-left' })}
-          >
-            <option value="bottom-left">Bottom-left</option>
-            <option value="top-left">Top-left</option>
-          </select>
+            onChange={(origin) => store.updateDevice({ origin })}
+          />
         </div>
         <p className="hint" style={{ marginTop: 6 }}>
-          {state.doc.bed.width} × {state.doc.bed.height} {state.doc.units} · {device.baudRate} baud ·
-          S{device.maxS}
+          {formatSize(state.doc.bed, state.doc.units)} · {device.baudRate} baud · S{device.maxS}
         </p>
       </Panel>
       {optOpen && <OptimizationDialog onClose={() => setOptOpen(false)} />}

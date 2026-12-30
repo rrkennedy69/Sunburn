@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { store, useAppState } from '@/state/store';
 import type { WorkspaceController } from '@/workspace/WorkspaceController';
 import { MenuBar } from '@/ui/MenuBar';
@@ -13,12 +13,22 @@ import {
 import { Workspace } from '@/ui/Workspace';
 import { RightDock } from '@/ui/panels/RightDock';
 import { StatusBar } from '@/ui/StatusBar';
-import { Modal, NumberField, UnitsContext, WorkspaceContext } from '@/ui/common';
+import { Modal, NumberField, OriginSelect, UnitsContext, WorkspaceContext } from '@/ui/common';
 import { PreviewDialog } from '@/ui/PreviewDialog';
 import { UpdateBanner, UpdateDialog } from '@/ui/UpdateDialog';
+import { SerialPortDialog } from '@/ui/SerialPortDialog';
 import { DiscardChangesDialog } from '@/ui/DiscardChangesDialog';
 import { RecoveryDialog } from '@/ui/RecoveryDialog';
 import { HomeScreen } from '@/ui/HomeScreen';
+import { WelcomeScreen } from '@/ui/welcome/WelcomeScreen';
+import { WelcomeSettings } from '@/ui/welcome/WelcomeSettings';
+import { WELCOME_SELECTOR } from '@/core/overlay';
+import {
+  WELCOME_EVENT,
+  initialWelcome,
+  welcomeSupported,
+  type WelcomeStart,
+} from '@/state/profile';
 import { LightBurnImportDialog } from '@/ui/LightBurnImportDialog';
 import { checkForUpdates } from '@/state/updateStore';
 import {
@@ -53,6 +63,7 @@ export default function App() {
   const [updateOpen, setUpdateOpen] = useState(false);
   const [discardOpen, setDiscardOpen] = useState(false);
   const [homeOpen, setHomeOpen] = useState(true);
+  const [welcome, setWelcome] = useState<WelcomeStart | null>(initialWelcome);
   const [homeError, setHomeError] = useState<string | null>(null);
   const [lightburnPreview, setLightburnPreview] = useState<ImportPreview | null>(null);
   const [recovery, setRecovery] = useState<OpenBurnAutosaveRecord | null>(null);
@@ -145,6 +156,13 @@ export default function App() {
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    const onWelcome = (event: Event) => setWelcome((event as CustomEvent<WelcomeStart>).detail);
+    window.addEventListener(WELCOME_EVENT, onWelcome);
+    return () => window.removeEventListener(WELCOME_EVENT, onWelcome);
+  }, []);
+  const closeWelcome = useCallback(() => setWelcome(null), []);
 
   useEffect(() => {
     const onHome = () => {
@@ -247,7 +265,7 @@ export default function App() {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (document.querySelector('[data-home-screen]')) return;
+      if (document.querySelector(`[data-home-screen], ${WELCOME_SELECTOR}`)) return;
       const dialogOpen = !!document.querySelector('.dialog-backdrop');
       const current = store.getState();
       const result = resolveJogKey(event.key, current.jog, {
@@ -314,6 +332,7 @@ export default function App() {
           <StatusBar />
         </div>
 
+        <SerialPortDialog />
         {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
         {deviceOpen && <DeviceSettingsDialog onClose={() => setDeviceOpen(false)} />}
         {lightburnPreview && (
@@ -328,6 +347,9 @@ export default function App() {
         {updateOpen && <UpdateDialog onClose={() => setUpdateOpen(false)} />}
         {homeOpen && (
           <HomeScreen
+            // Start over once unlocked: Drive may have just been connected.
+            key={welcome ? 'locked' : 'open'}
+            locked={!!welcome}
             ready={!!controller}
             error={homeError}
             onNew={() => {
@@ -369,6 +391,7 @@ export default function App() {
             onDiscard={() => void discardDraft()}
           />
         )}
+        {welcome && <WelcomeScreen key={welcome} start={welcome} onDone={closeWelcome} />}
         {discardOpen && <DiscardChangesDialog onClose={() => setDiscardOpen(false)} />}
         {previewPlan && (
           <PreviewDialog
@@ -460,6 +483,8 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
         </label>
       </div>
 
+      {welcomeSupported() && <WelcomeSettings onLeave={onClose} />}
+
       <h4 style={{ margin: '14px 0 8px' }}>Jog</h4>
       <div className="field-row">
         <span className="field-label">Distance</span>
@@ -523,6 +548,20 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
         </select>
       </div>
       <div className="field-row">
+        <span className="field-label">Firmware</span>
+        <select
+          className="input"
+          value={state.device.firmware}
+          onChange={(e) =>
+            store.updateDevice({ firmware: e.target.value as 'auto' | 'grbl' | 'xtool' })
+          }
+        >
+          <option value="auto">Auto-detect</option>
+          <option value="grbl">GRBL</option>
+          <option value="xtool">xTool (D1 and similar)</option>
+        </select>
+      </div>
+      <div className="field-row">
         <span className="field-label">Max S</span>
         <input
           className="input narrow"
@@ -556,16 +595,10 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
       </div>
       <div className="field-row">
         <span className="field-label">Origin</span>
-        <select
-          className="input"
+        <OriginSelect
           value={state.device.origin}
-          onChange={(e) =>
-            store.updateDevice({ origin: e.target.value as 'bottom-left' | 'top-left' })
-          }
-        >
-          <option value="bottom-left">Bottom-left (typical GRBL)</option>
-          <option value="top-left">Top-left</option>
-        </select>
+          onChange={(origin) => store.updateDevice({ origin })}
+        />
       </div>
       <label className="checkbox" style={{ marginTop: 6 }}>
         <input
@@ -766,8 +799,8 @@ function DeviceSettingsDialog({ onClose }: { onClose: () => void }) {
         </>
       )}
       <p className="hint" style={{ marginTop: 12 }}>
-        Serial communication uses the Web Serial API. In the desktop build, choose a port in the
-        Laser panel to grant access; the simulator lets you try job streaming without hardware.
+        Serial communication uses the Web Serial API. In the desktop build, Connect in the Laser
+        panel lists the available ports; the simulator lets you try job streaming without hardware.
       </p>
     </Modal>
   );

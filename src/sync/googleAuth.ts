@@ -16,6 +16,10 @@ interface TokenResponse {
   error?: string;
 }
 
+interface TokenClient {
+  requestAccessToken(options?: { prompt?: string; login_hint?: string }): void;
+}
+
 declare global {
   interface Window {
     google?: {
@@ -25,8 +29,8 @@ declare global {
             client_id: string;
             scope: string;
             callback: (response: TokenResponse) => void;
-            error_callback?: (error: unknown) => void;
-          }): { requestAccessToken: (options?: { prompt?: string }) => void };
+            error_callback?: (error?: { type?: string }) => void;
+          }): TokenClient;
         };
       };
     };
@@ -62,13 +66,32 @@ export function loadGoogleIdentity(): Promise<void> {
   });
 }
 
+export interface DriveGrant {
+  token: string;
+  /** Lifetime in seconds. */
+  expiresIn: number;
+}
+
+/** The browser stopped Google's window because it did not follow a tap. */
+export class PopupBlockedError extends Error {}
+
 export async function requestDriveToken(clientId: string, prompt: '' | 'none' = ''): Promise<string> {
+  const grant = await requestDriveGrant(clientId, { prompt });
+  rememberDriveToken(grant.token, grant.expiresIn);
+  return grant.token;
+}
+
+/** Ask Google for a token without making it this tab's session. */
+export async function requestDriveGrant(
+  clientId: string,
+  { prompt = '', hint }: { prompt?: '' | 'none' | 'select_account'; hint?: string } = {},
+): Promise<DriveGrant> {
   await loadGoogleIdentity();
   const oauth = window.google?.accounts?.oauth2;
   if (!oauth) throw new Error('Google sign-in did not load.');
 
   return new Promise((resolve, reject) => {
-    let client: { requestAccessToken: (options?: { prompt?: string }) => void };
+    let client: TokenClient;
     try {
       client = oauth.initTokenClient({
         client_id: clientId,
@@ -76,11 +99,10 @@ export async function requestDriveToken(clientId: string, prompt: '' | 'none' = 
         callback: (response) => {
           if (response.access_token) {
             const expires = Number(response.expires_in);
-            rememberDriveToken(
-              response.access_token,
-              Number.isFinite(expires) && expires > 0 ? expires : 3600,
-            );
-            resolve(response.access_token);
+            resolve({
+              token: response.access_token,
+              expiresIn: Number.isFinite(expires) && expires > 0 ? expires : 3600,
+            });
             return;
           }
           if (response.error === 'origin_mismatch') {
@@ -99,7 +121,11 @@ export async function requestDriveToken(clientId: string, prompt: '' | 'none' = 
             ),
           );
         },
-        error_callback: () => {
+        error_callback: (error) => {
+          if (error?.type === 'popup_failed_to_open') {
+            reject(new PopupBlockedError('The browser blocked the Google window. Tap again.'));
+            return;
+          }
           reject(new Error('Google sign-in was closed before a token was granted.'));
         },
       });
@@ -111,6 +137,6 @@ export async function requestDriveToken(clientId: string, prompt: '' | 'none' = 
       );
       return;
     }
-    client.requestAccessToken({ prompt });
+    client.requestAccessToken({ prompt, ...(hint ? { login_hint: hint } : {}) });
   });
 }

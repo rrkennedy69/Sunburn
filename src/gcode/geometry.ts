@@ -2,10 +2,11 @@ import paper from 'paper';
 import { FabricImage, type FabricObject } from 'fabric';
 import { ensurePaper } from '@/geometry/paperSetup';
 import {
+  objectToPathData,
   objectToSceneCompoundPathData,
-  objectToScenePathData,
   objectToScenePathItems,
 } from '@/geometry/paperOps';
+import { geometryBounds } from '@/geometry/bounds';
 import { offsetPathData } from '@/geometry/offset';
 import type { DitherMode, ImageAdjust } from '@/types/document';
 import { applyImageAdjust } from '@/image/adjust';
@@ -14,6 +15,11 @@ import type { Pt } from './types';
 export interface Contour {
   points: Pt[];
   closed: boolean;
+  /**
+   * Fill lines with overscan: whether the beam is on for the move that leaves
+   * each point. Absent when the whole contour burns.
+   */
+  lit?: boolean[];
 }
 
 export interface RasterRow {
@@ -158,32 +164,99 @@ function hatchAtAngle(
       .sort((a, b) => a.t - b.t);
     line.remove();
 
-    for (let i = 0; i + 1 < hits.length; i += 2) {
-      const a = hits[i];
-      const b = hits[i + 1];
-      if (b.t - a.t < 0.01) continue;
-      let ax = a.x;
-      let ay = a.y;
-      let bx = b.x;
-      let by = b.y;
-      if (i === 0) {
-        ax -= ux * overscan;
-        ay -= uy * overscan;
-      }
-      if (i + 2 >= hits.length) {
-        bx += ux * overscan;
-        by += uy * overscan;
-      }
-      const p1 = { x: ax + ux * scanOffset, y: ay + uy * scanOffset };
-      const p2 = { x: bx + ux * scanOffset, y: by + uy * scanOffset };
+    const spans = insideSpans(item, hits);
+    spans.forEach(([a, b], i) => {
       // Serpentine fill: alternate scan direction so consecutive lines can be
       // joined without a long travel move (LightBurn "Bi-directional Fill").
       const reverse = bidirectional && lineIndex % 2 === 1;
       lineIndex += 1;
-      out.push({ points: reverse ? [p2, p1] : [p1, p2], closed: false });
-    }
+      // The offset compensates the laser delay, so it follows the head.
+      const shift = reverse ? -scanOffset : scanOffset;
+      const at = (t: number): Pt => ({ x: mx + ux * (t + shift), y: my + uy * (t + shift) });
+      const points = [at(a), at(b)];
+      const lit = [true, false];
+      // Overscan gives the head room to change speed: the beam stays off there.
+      if (overscan > 0 && i === 0) {
+        points.unshift(at(a - overscan));
+        lit.unshift(false);
+      }
+      if (overscan > 0 && i === spans.length - 1) {
+        points.push(at(b + overscan));
+        lit.push(false);
+      }
+      if (reverse) {
+        points.reverse();
+        lit.pop();
+        lit.reverse();
+        lit.push(false);
+      }
+      out.push(points.length > 2 ? { points, closed: false, lit } : { points, closed: false });
+    });
   }
   return out;
+}
+
+/**
+ * Pair scan line crossings into the spans that lie inside the shape. A line
+ * through a vertex can report it twice or only touch the shape, which breaks
+ * plain even-odd pairing, so those lines are resolved by testing each span.
+ */
+function insideSpans(
+  item: paper.PathItem,
+  hits: { x: number; y: number; t: number }[],
+): [number, number][] {
+  const unique = hits.filter((hit, i) => i === 0 || hit.t - hits[i - 1].t > 1e-6);
+  const ambiguous = unique.length !== hits.length || unique.length % 2 === 1;
+  const spans: [number, number][] = [];
+  for (let i = 0; i + 1 < unique.length; i += ambiguous ? 1 : 2) {
+    const a = unique[i];
+    const b = unique[i + 1];
+    if (ambiguous && !item.contains(new paper.Point((a.x + b.x) / 2, (a.y + b.y) / 2))) continue;
+    const last = spans[spans.length - 1];
+    if (ambiguous && last && a.t - last[1] < 1e-6) last[1] = b.t;
+    else spans.push([a.t, b.t]);
+  }
+  return spans.filter(([a, b]) => b - a >= 0.01);
+}
+
+/**
+ * Per-point power for a fill line: off during overscan and, with a ramp, rising
+ * from `minPower` near both ends of the lit part. Plain lines get no powers.
+ */
+export function rampHatchLine(
+  contour: Contour,
+  power: number,
+  minPower: number,
+  rampLength: number,
+): { points: Pt[]; powers?: number[] } {
+  const { points, lit } = contour;
+  if (rampLength <= 0) {
+    return { points, powers: lit?.map((on) => (on ? power : 0)) };
+  }
+  const start = lit ? Math.max(0, lit.indexOf(true)) : 0;
+  const from = points[start];
+  const to = points[start + 1];
+  const total = Math.hypot(to.x - from.x, to.y - from.y);
+  const ramp = Math.min(rampLength, total / 2);
+  const steps = Math.max(2, Math.min(24, Math.ceil(ramp / 0.25)));
+  const stops: number[] = [];
+  for (let i = 0; i <= steps; i += 1) stops.push((ramp * i) / steps);
+  for (let i = 0; i <= steps; i += 1) {
+    const stop = total - ramp + (ramp * i) / steps;
+    if (stop - stops[stops.length - 1] > 1e-9) stops.push(stop);
+  }
+  const line = stops.map((d) => ({
+    x: from.x + ((to.x - from.x) * d) / (total || 1),
+    y: from.y + ((to.y - from.y) * d) / (total || 1),
+  }));
+  const tones = line.map(() => power);
+  applyPowerRamp(line, tones, power, Math.min(minPower, power), ramp);
+  const before = points.slice(0, start);
+  const after = points.slice(start + 2);
+  return {
+    points: [...before, ...line, ...after],
+    powers: [...before.map(() => 0), ...tones.slice(0, -1), 0, ...after.map(() => 0)],
+  };
 }
 
 /** Flatten scene-space path data into cut contours (used for traced text). */
@@ -241,14 +314,14 @@ export function offsetContours(
     ensurePaper();
     const step = Math.max(0.05, distance);
     const out: Contour[] = [];
-    let current = pathData ?? objectToScenePathData(obj);
+    let current = pathData ?? objectToPathData(obj);
     if (!current) return out;
 
-  const box = obj.getBoundingRect();
+  const box = geometryBounds(obj);
   const maxSteps = Math.max(1, Math.floor(Math.min(box.width, box.height) / (2 * step)) + 1);
 
   for (let i = 0; i < Math.min(200, maxSteps); i += 1) {
-    const next = offsetPathData(current, -step);
+    const next = insetWithHoles(current, step);
     if (!next) break;
     const item = new paper.CompoundPath(next);
     item.fillColor = new paper.Color('black');
@@ -274,6 +347,52 @@ export function offsetContours(
   } catch {
     return baseContours;
   }
+}
+
+/**
+ * Inset a filled shape by `step`: outlines shrink while holes grow, so the fill
+ * never enters a hole.
+ */
+function insetWithHoles(pathData: string, step: number): string | null {
+  const shape = new paper.CompoundPath(pathData);
+  const rings = (shape.children ?? []).filter(
+    (child): child is paper.Path => child instanceof paper.Path && child.closed,
+  );
+  const depths = rings.map((ring) => {
+    const probe = ring.getPointAt(0);
+    return rings.filter((other) => {
+      if (other === ring || Math.abs(other.area) <= Math.abs(ring.area)) return false;
+      return other.contains(probe);
+    }).length;
+  });
+  if (depths.every((depth) => depth === 0)) {
+    shape.remove();
+    return offsetPathData(pathData, -step);
+  }
+
+  let result: paper.PathItem | null = null;
+  const order = rings.map((_, i) => i).sort((a, b) => depths[a] - depths[b]);
+  for (const i of order) {
+    const hole = depths[i] % 2 === 1;
+    const data = offsetPathData(rings[i].pathData, hole ? step : -step);
+    if (!data) continue;
+    const ring = new paper.Path(data);
+    // An outline smaller than the inset turns inside out: nothing left there.
+    const collapsed = !hole && !rings[i].contains(ring.bounds.center) && !ring.contains(rings[i].bounds.center);
+    if (!collapsed) {
+      const next: paper.PathItem = result
+        ? hole
+          ? result.subtract(ring, { insert: false })
+          : result.unite(ring, { insert: false })
+        : ring.clone({ insert: false });
+      result = next;
+    }
+    ring.remove();
+  }
+  shape.remove();
+  const data = result?.pathData || null;
+  result?.remove();
+  return data;
 }
 
 function polygonArea(points: Pt[]): number {
@@ -324,7 +443,7 @@ const BAYER8 = (() => {
       let xx = x;
       let yy = y;
       for (let bit = 0; bit < 3; bit += 1) {
-        v = v * 4 + ((xx & 1) ^ (yy & 1)) * 2 + (((xx >> 1) & 1) ^ ((yy >> 1) & 1));
+        v = v * 4 + ((xx ^ yy) & 1) * 2 + (yy & 1);
         xx >>= 1;
         yy >>= 1;
       }
@@ -416,6 +535,66 @@ function diffuse(gray: Float32Array, w: number, h: number, mode: string): Uint8A
   return fire;
 }
 
+/** Samples per side: beyond this the G-code for one image gets unmanageable. */
+const MAX_SAMPLES = 720;
+
+/** Line spacing (mm) an image is really engraved at, after the sample limit. */
+export function rasterStep(obj: FabricObject, interval: number, passThrough: boolean): number {
+  const wanted = Math.max(0.01, interval);
+  if (passThrough) return wanted;
+  const bbox = geometryBounds(obj);
+  return Math.max(wanted, bbox.width / MAX_SAMPLES, bbox.height / MAX_SAMPLES);
+}
+
+/**
+ * Rotated, flipped, skewed or cropped images are drawn through their transform
+ * first, so the rows below can treat every image as an upright bitmap.
+ */
+function uprightElement(
+  image: FabricImage,
+  bbox: { left: number; top: number; width: number; height: number },
+): HTMLCanvasElement | null {
+  const [a, b, c, d, e, f] = image.calcTransformMatrix();
+  const density = Math.min(
+    1600 / Math.max(bbox.width, bbox.height),
+    1 / Math.max(1e-6, Math.min(Math.hypot(a, b), Math.hypot(c, d))),
+  );
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(bbox.width * density));
+  canvas.height = Math.max(1, Math.round(bbox.height * density));
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  const sx = canvas.width / bbox.width;
+  const sy = canvas.height / bbox.height;
+  ctx.setTransform(a * sx, b * sy, c * sx, d * sy, (e - bbox.left) * sx, (f - bbox.top) * sy);
+  const width = image.width ?? 0;
+  const height = image.height ?? 0;
+  ctx.drawImage(
+    image.getElement() as CanvasImageSource,
+    image.cropX ?? 0,
+    image.cropY ?? 0,
+    width,
+    height,
+    -width / 2,
+    -height / 2,
+    width,
+    height,
+  );
+  return canvas;
+}
+
+/** Whether the image is anything but an upright, unmirrored, whole bitmap. */
+function needsTransform(image: FabricImage, naturalW: number, naturalH: number): boolean {
+  const [a, b, c, d] = image.calcTransformMatrix();
+  const skewed = Math.abs(b) > 1e-9 || Math.abs(c) > 1e-9;
+  const cropped =
+    (image.cropX ?? 0) !== 0 ||
+    (image.cropY ?? 0) !== 0 ||
+    Math.abs((image.width ?? naturalW) - naturalW) > 0.5 ||
+    Math.abs((image.height ?? naturalH) - naturalH) > 0.5;
+  return skewed || a < 0 || d < 0 || cropped;
+}
+
 /**
  * Convert an image into continuous horizontal rows with per-point power.
  * Supports LightBurn's image modes (threshold, ordered, Atkinson, dither,
@@ -424,22 +603,29 @@ function diffuse(gray: Float32Array, w: number, h: number, mode: string): Uint8A
  */
 export function rasterRows(obj: FabricObject, opts: RasterOptions): RasterRow[] {
   if (!(obj instanceof FabricImage)) return [];
-  const element = obj.getElement() as HTMLImageElement | HTMLCanvasElement | HTMLVideoElement;
+  let element = obj.getElement() as HTMLImageElement | HTMLCanvasElement | HTMLVideoElement;
   if (!element) return [];
 
-  const naturalW =
+  let naturalW =
     (element as HTMLImageElement).naturalWidth || (element as HTMLCanvasElement).width;
-  const naturalH =
+  let naturalH =
     (element as HTMLImageElement).naturalHeight || (element as HTMLCanvasElement).height;
   if (!naturalW || !naturalH) return [];
 
-  const bbox = obj.getBoundingRect();
+  const bbox = geometryBounds(obj);
   if (bbox.width <= 0 || bbox.height <= 0) return [];
 
+  if (needsTransform(obj, naturalW, naturalH)) {
+    const upright = uprightElement(obj, bbox);
+    if (!upright) return [];
+    element = upright;
+    naturalW = upright.width;
+    naturalH = upright.height;
+  }
+
   const interval = Math.max(0.01, opts.interval);
-  const maxSamples = 720;
-  let stepX = Math.max(interval, bbox.width / maxSamples);
-  let stepY = Math.max(interval, bbox.height / maxSamples);
+  let stepX = Math.max(interval, bbox.width / MAX_SAMPLES);
+  let stepY = Math.max(interval, bbox.height / MAX_SAMPLES);
 
   const MAX_RASTER_SIDE = 1600;
   const TILE_HEIGHT = 256;
@@ -560,7 +746,13 @@ export function rasterRows(obj: FabricObject, opts: RasterOptions): RasterRow[] 
         const cy = Math.floor(ry / cellMm) + 0.5;
         const dist = Math.hypot(rx / cellMm - cx, ry / cellMm - cy) * 2;
         const coverage = 1 - gray[row * gw + col] / 255;
-        tones[row * gw + col] = dist < Math.sqrt(coverage / Math.PI) * 1.25 ? power : 0;
+        // `dist` is 1 at the edge of the cell and √2 at its corner. A round dot
+        // covers π·dist²/4 of the cell, and near black it must reach the corner.
+        const radius = Math.max(
+          2 * Math.sqrt(coverage / Math.PI),
+          coverage > 0.75 ? 1 + (coverage - 0.75) * 4 * 0.45 : 0,
+        );
+        tones[row * gw + col] = coverage > 0 && dist < radius ? power : 0;
       }
     }
   } else if (mode === 'sketch') {
@@ -592,7 +784,10 @@ export function rasterRows(obj: FabricObject, opts: RasterOptions): RasterRow[] 
 
     for (let i = 0; i < gw; i += 1) {
       const col = reverse ? gw - 1 - i : i;
-      const tone = Math.round(tones[row * gw + col]);
+      // powers[i] burns the move that leaves point i, so a row scanned right to
+      // left takes the tone of the pixel to its left.
+      const pixel = reverse ? Math.max(0, col - 1) : col;
+      const tone = i === gw - 1 ? 0 : Math.round(tones[row * gw + pixel]);
       const x = bbox.left + col * stepX;
       points.push({ x, y });
       powers.push(Math.max(0, Math.min(power, tone)));
@@ -623,7 +818,10 @@ export function rasterRows(obj: FabricObject, opts: RasterOptions): RasterRow[] 
   return out;
 }
 
-/** Linearly ramp power from `minPower` up to `power` over `rampLength` mm. */
+/**
+ * Linearly ramp power from `minPower` up to `power` over `rampLength` mm at both
+ * ends. Existing tones are scaled, never raised: blank pixels stay blank.
+ */
 export function applyPowerRamp(
   points: Pt[],
   powers: number[],
@@ -639,11 +837,13 @@ export function applyPowerRamp(
   const ramp = Math.min(rampLength, total / 2);
   if (ramp <= 0) return;
   let walked = 0;
-  for (let i = 0; i < points.length; i += 1) {
-    if (i > 0) walked += Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y);
-    const fromStart = Math.min(1, walked / ramp);
-    const fromEnd = Math.min(1, (total - walked) / ramp);
-    const factor = Math.min(fromStart, fromEnd);
-    powers[i] = Math.round(minPower + (power - minPower) * factor);
+  for (let i = 0; i + 1 < points.length; i += 1) {
+    const step = Math.hypot(points[i + 1].x - points[i].x, points[i + 1].y - points[i].y);
+    // powers[i] burns the move i → i + 1, so it is judged at its middle.
+    const middle = walked + step / 2;
+    walked += step;
+    const factor = Math.min(1, middle / ramp, (total - middle) / ramp);
+    const scale = power > 0 ? (minPower + (power - minPower) * factor) / power : 0;
+    powers[i] = Math.round(powers[i] * scale);
   }
 }

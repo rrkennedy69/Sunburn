@@ -34,20 +34,39 @@ export class DriveClient {
 
   async listSunburnFiles(): Promise<DriveFileRef[]> {
     const query = encodeURIComponent("name contains 'sunburn-'");
-    const url = `${DRIVE_FILES}?spaces=appDataFolder&pageSize=100&orderBy=modifiedTime%20desc&fields=files(id,name,modifiedTime)&q=${query}`;
-    const response = await this.request(url, {
-      method: 'GET',
-      headers: { Authorization: `Bearer ${this.token}` },
-    });
+    const files: DriveFileRef[] = [];
+    let pageToken: string | undefined;
+    do {
+      const page = pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : '';
+      const url = `${DRIVE_FILES}?spaces=appDataFolder&pageSize=100&orderBy=modifiedTime%20desc&fields=nextPageToken,files(id,name,modifiedTime)&q=${query}${page}`;
+      const response = await this.request(url, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${this.token}` },
+      });
+      if (response.status < 200 || response.status >= 300) throw new Error(driveError(response.status));
+      const data = JSON.parse(response.text) as {
+        nextPageToken?: string;
+        files?: { id?: string; name?: string; modifiedTime?: string }[];
+      };
+      for (const { id, name, modifiedTime } of data.files ?? []) {
+        if (typeof id === 'string' && typeof name === 'string') files.push({ id, name, modifiedTime });
+      }
+      pageToken = data.nextPageToken;
+    } while (pageToken);
+    return files;
+  }
+
+  /** Address of the signed-in Google account. */
+  async email(): Promise<string> {
+    const response = await this.request(
+      'https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)',
+      { method: 'GET', headers: { Authorization: `Bearer ${this.token}` } },
+    );
     if (response.status < 200 || response.status >= 300) throw new Error(driveError(response.status));
-    const data = JSON.parse(response.text) as {
-      files?: { id?: string; name?: string; modifiedTime?: string }[];
-    };
-    return (data.files ?? [])
-      .filter((file): file is { id: string; name: string; modifiedTime?: string } =>
-        typeof file.id === 'string' && typeof file.name === 'string',
-      )
-      .map((file) => ({ id: file.id, name: file.name, modifiedTime: file.modifiedTime }));
+    const data = JSON.parse(response.text) as { user?: { emailAddress?: string } };
+    const email = data.user?.emailAddress;
+    if (!email) throw new Error('Google did not say which account this is.');
+    return email;
   }
 
   async download(id: string): Promise<string> {

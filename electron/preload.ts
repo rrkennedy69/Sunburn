@@ -26,6 +26,12 @@ export interface UpdaterState {
   manual?: boolean;
 }
 
+export interface SerialPortRequest {
+  requestId: number;
+  ports: { portId: string; name: string; description: string; usb: boolean }[];
+  recommendedId: string | null;
+}
+
 export interface RecentFile {
   path: string;
   name: string;
@@ -38,6 +44,13 @@ export interface AutosaveRecord {
   savedAt: string;
 }
 
+/** A font face installed on the system, as returned by `fonts:list`. */
+export interface SystemFontEntry {
+  family: string;
+  style: 'regular' | 'bold' | 'italic' | 'bold italic';
+  file: string;
+}
+
 const api = {
   openFile: (filters?: OpenDialogFilters[]): Promise<string | null> =>
     ipcRenderer.invoke('dialog:openFile', filters),
@@ -45,6 +58,20 @@ const api = {
     defaultPath?: string;
     filters?: OpenDialogFilters[];
   }): Promise<string | null> => ipcRenderer.invoke('dialog:saveFile', options),
+  /**
+   * Tell the main process which paths the user just approved (a drop onto the
+   * canvas). `fs:*` only accepts paths granted this way, by a dialog, from the
+   * recent list or already opened.
+   */
+  approvePaths: (paths: string[]): Promise<void> => ipcRenderer.invoke('paths:approve', paths),
+  /** Main process asking whether a dropped path may be opened. */
+  onPathConfirm: (handler: (filePath: string) => boolean): (() => void) => {
+    const listener = (_e: unknown, id: number, filePath: string) => {
+      ipcRenderer.send('paths:confirm-result', id, handler(filePath));
+    };
+    ipcRenderer.on('paths:confirm', listener);
+    return () => ipcRenderer.removeListener('paths:confirm', listener);
+  },
   readFile: (filePath: string, encoding = 'utf-8'): Promise<string> =>
     ipcRenderer.invoke('fs:readFile', filePath, encoding),
   readBinary: (filePath: string): Promise<{ data: string; mime?: string }> =>
@@ -53,6 +80,11 @@ const api = {
     ipcRenderer.invoke('fs:writeFile', filePath, content, encoding),
   readAppAsset: (relativePath: string): Promise<string> =>
     ipcRenderer.invoke('app:readAsset', relativePath),
+  fonts: {
+    list: (): Promise<{ fonts: SystemFontEntry[]; error?: string }> =>
+      ipcRenderer.invoke('fonts:list'),
+    read: (file: string): Promise<string> => ipcRenderer.invoke('fonts:read', file),
+  },
   /** Absolute path of a dropped `File` (Electron 32+ removed `File.path`). */
   getFilePath: (file: File): string => {
     try {
@@ -100,6 +132,18 @@ const api = {
       ipcRenderer.on('updater:open-dialog', listener);
       return () => ipcRenderer.removeListener('updater:open-dialog', listener);
     },
+  },
+  serial: {
+    /** Fired when the renderer asks for a port (navigator.serial.requestPort). */
+    onChoosePort: (callback: (request: SerialPortRequest) => void): (() => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, request: SerialPortRequest) =>
+        callback(request);
+      ipcRenderer.on('serial:choose-port', listener);
+      return () => ipcRenderer.removeListener('serial:choose-port', listener);
+    },
+    /** Answer a request; null cancels it. */
+    choosePort: (requestId: number, portId: string | null): void =>
+      ipcRenderer.send('serial:port-chosen', requestId, portId),
   },
   platform: process.platform,
   isElectron: true,

@@ -3,7 +3,7 @@ import { store, useAppState } from '@/state/store';
 import { requestDiscardConfirmation } from '@/state/discardGuard';
 import { incomingKind, shouldReadAsText } from '@/core/filePick';
 import { mimeForFile, readAsDataUrl } from '@/core/fileApi';
-import { mmToDisplay } from '@/core/units';
+import { formatSize, mmToDisplay } from '@/core/units';
 import type { Units } from '@/types/document';
 import { WorkspaceController } from '@/workspace/WorkspaceController';
 import { Icon } from './icons';
@@ -67,6 +67,26 @@ export function Workspace({ onReady }: Props) {
   }, [contextMenu]);
 
   useEffect(() => {
+    // Approve the paths of files the user drops so the main process lets the
+    // renderer read them, and answer the main process when it asks about one.
+    const api = window.openburn;
+    if (!api?.onPathConfirm) return;
+    const dropped = new Set<string>();
+    const dropListener = (e: DragEvent) => {
+      for (const file of Array.from(e.dataTransfer?.files ?? [])) {
+        const path = api.getFilePath(file);
+        if (path) dropped.add(path);
+      }
+    };
+    window.addEventListener('drop', dropListener, true);
+    const off = api.onPathConfirm((filePath) => dropped.has(filePath));
+    return () => {
+      window.removeEventListener('drop', dropListener, true);
+      off();
+    };
+  }, []);
+
+  useEffect(() => {
     // A file dropped outside the canvas would otherwise navigate the window.
     const prevent = (e: DragEvent) => {
       if (e.dataTransfer?.types.includes('Files')) e.preventDefault();
@@ -106,6 +126,10 @@ export function Workspace({ onReady }: Props) {
       return kind === 'project' || kind === 'lightburn';
     });
     if (replacesDocument && !(await requestDiscardConfirmation())) return;
+
+    // The main process only reads paths the user picked or dropped.
+    const paths = dropped.map((file) => file.path).filter((p): p is string => !!p);
+    if (paths.length > 0) await window.openburn?.approvePaths?.(paths);
 
     const at = controller.getScenePointFromClient(e.clientX, e.clientY);
     await controller.dropFiles(dropped, at);
@@ -216,7 +240,7 @@ export function Workspace({ onReady }: Props) {
       >
         <Icon name="grid" size={12} />
         <span>
-          {state.doc.bed.width} × {state.doc.bed.height} {state.doc.units}
+          {formatSize(state.doc.bed, state.doc.units)}
         </span>
       </div>
     </div>

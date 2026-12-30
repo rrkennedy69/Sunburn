@@ -9,6 +9,7 @@ import {
   type Units,
 } from '@/types/document';
 import { DEFAULT_DEVICE, DEFAULT_OPTIMIZATION, type DeviceConfig, type JobPlan, type OptimizationSettings } from '@/gcode/types';
+import { isBedOrigin } from '@/gcode/origin';
 import type { TraceOptions } from '@/image/trace';
 import type { LiveMeasure } from '@/workspace/measure';
 import type { SnapKind } from '@/workspace/snap';
@@ -110,12 +111,22 @@ function loadWorkspace(): { gridSize: number; showGrid: boolean } {
   return { gridSize: 10, showGrid: true };
 }
 
+/** Older documents only knew two corners, and a corrupted value must not break the job. */
+function normaliseDeviceOrigin(value: unknown): DeviceConfig['origin'] {
+  return isBedOrigin(value) ? value : DEFAULT_DEVICE.origin;
+}
+
 function loadDevice(): DeviceConfig {
   try {
     const raw = localStorage.getItem(DEVICE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<DeviceConfig>;
-      return { ...DEFAULT_DEVICE, ...parsed, name: parsed.name?.trim() || DEFAULT_DEVICE.name };
+      return {
+        ...DEFAULT_DEVICE,
+        ...parsed,
+        name: parsed.name?.trim() || DEFAULT_DEVICE.name,
+        origin: normaliseDeviceOrigin(parsed.origin),
+      };
     }
   } catch {
     /* ignore corrupted settings */
@@ -276,6 +287,11 @@ class AppStore {
     this.setState({ doc: { ...this.state.doc, units }, dirty: true });
   }
 
+  /** Replace the ruler guides of the current design (undoable via the history). */
+  setGuides(guides: OpenBurnDocument['guides']): void {
+    this.setState({ doc: { ...this.state.doc, guides }, dirty: true });
+  }
+
   setBed(width: number, height: number): void {
     const doc = this.state.doc;
     this.setState({ doc: { ...doc, bed: { ...doc.bed, width, height } }, dirty: true });
@@ -432,6 +448,8 @@ export interface DroppedFile {
  */
 export interface WorkspaceApi {
   newDocument(): void;
+  /** Replace the ruler guides (used by the e2e specs and the tests). */
+  setGuides(guides: OpenBurnDocument['guides']): void;
   openDocument(): Promise<boolean>;
   openPath(filePath: string): Promise<boolean>;
   dropFiles(files: DroppedFile[], at?: { x: number; y: number }): Promise<void>;

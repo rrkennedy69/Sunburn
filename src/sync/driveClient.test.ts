@@ -3,6 +3,16 @@ import { planUploads } from './library';
 import { DriveClient, driveError, type DriveFetch } from './driveClient';
 
 describe('Drive client', () => {
+  it('tells which account is signed in', async () => {
+    const ok = new DriveClient('t', async () => ({
+      status: 200,
+      text: '{"user":{"emailAddress":"me@example.com"}}',
+    }));
+    await expect(ok.email()).resolves.toBe('me@example.com');
+    const silent = new DriveClient('t', async () => ({ status: 200, text: '{}' }));
+    await expect(silent.email()).rejects.toThrow('which account');
+  });
+
   it('lists the app-data folder, updates an existing file, and creates a new one there', async () => {
     const calls: { url: string; method: string; body?: string; auth?: string }[] = [];
     const request: DriveFetch = async (url, init) => {
@@ -38,6 +48,26 @@ describe('Drive client', () => {
     expect(post?.body).toContain('sunburn-project-box-1.json');
     expect(post?.body).toContain('appDataFolder');
     expect(calls.every((call) => call.auth === 'Bearer token-1')).toBe(true);
+  });
+
+  it('lists every page of files', async () => {
+    const urls: string[] = [];
+    const client = new DriveClient('token-1', async (url) => {
+      urls.push(url);
+      const second = url.includes('pageToken=next%201');
+      return {
+        status: 200,
+        text: JSON.stringify(
+          second
+            ? { files: [{ id: 'b', name: 'sunburn-settings.json' }] }
+            : { nextPageToken: 'next 1', files: [{ id: 'a', name: 'sunburn-project-a.json' }] },
+        ),
+      };
+    });
+    const files = await client.listSunburnFiles();
+    expect(files.map((f) => f.id)).toEqual(['a', 'b']);
+    expect(urls).toHaveLength(2);
+    expect(urls[0]).toContain('nextPageToken');
   });
 
   it('explains an origin refusal the way PrintCaddy does', () => {

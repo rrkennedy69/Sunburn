@@ -1,3 +1,4 @@
+import type { BedOrigin } from '@/gcode/types';
 import type { Units } from '@/types/document';
 
 export type LightBurnConfigKind = 'lbzip' | 'lbdev' | 'lbprefs' | 'clb' | 'lbset';
@@ -19,7 +20,7 @@ export interface ParsedDevice {
   liveControl: boolean;
   width: number;
   height: number;
-  origin: 'bottom-left' | 'top-left';
+  origin: BedOrigin;
   originNote?: string;
   baudRate: number;
   maxS: number;

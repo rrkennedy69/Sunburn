@@ -30,6 +30,7 @@ function renderHome(
     requestToken: (clientId: string, prompt: '' | 'none') => Promise<string>;
     readSession: () => string | null;
     readClientId: () => string;
+    locked: boolean;
   }> = {},
 ) {
   const onNew = vi.fn();
@@ -40,6 +41,7 @@ function renderHome(
   render(
     <HomeScreen
       ready
+      locked={overrides.locked}
       onNew={onNew}
       onOpenFile={onOpenFile}
       onImportLightBurn={onImportLightBurn}
@@ -57,6 +59,18 @@ function renderHome(
 }
 
 describe('ui/HomeScreen', () => {
+  it('does not ask Google while the welcome screen covers it', async () => {
+    const requestToken = vi.fn(async () => 'token');
+    const loadDrive = vi.fn(async () => []);
+    const options = { requestToken, loadDrive, readClientId: () => 'id', readSession: () => 'token' };
+    renderHome({ ...options, locked: true });
+    await Promise.resolve();
+    expect(requestToken).not.toHaveBeenCalled();
+    expect(loadDrive).not.toHaveBeenCalled();
+    renderHome(options);
+    expect(loadDrive).toHaveBeenCalledWith('token');
+  });
+
   it('opens a saved project and starts a new one', async () => {
     const { onNew, onOpenFile, onImportLightBurn, onOpenLocal } = renderHome({
       loadLocal: async () => [localProject],

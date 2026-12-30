@@ -6,6 +6,171 @@ Todas las novedades relevantes de OpenBurn. El formato sigue
 
 ## [Unreleased]
 
+### SunBurn: pantalla de bienvenida
+- Como en PrintCaddy: imagen, nombre, código de 4 cifras y Face ID / huella al
+  abrir SunBurn en el navegador; el toque que desbloquea conecta Google Drive.
+- Se gestiona en **Settings → Welcome screen** (cambiar, bloquear, quitar).
+
+### SunBurn: sincronización con OpenBurn y revisión de errores
+Base actualizada de OpenBurn 0.11.0 a `main` en `d630b82` (0.11.1 y los cambios
+sin publicar que siguen). Errores corregidos en la revisión:
+
+- **Escritorio**: la app compilada abría una ventana en blanco, porque buscaba sus
+  archivos en `/Sunburn/` (la ruta de GitHub Pages).
+- **G-code**: con varias pasadas se quemaba una línea recta a través de la pieza al
+  volver al inicio; el overcut de trazados abiertos también cruzaba la pieza; el
+  avance de Z se quedaba como velocidad de corte; las entradas (lead-in) caían del
+  lado equivocado según el sentido del trazado; el overscan quemaba fuera del
+  relleno; Offset Fill entraba en los agujeros; "interior primero" se perdía al
+  optimizar el recorrido; las filas de vuelta de las imágenes salían desplazadas; y
+  las imágenes rotadas, volteadas o recortadas se grababan sin transformar.
+- **Kerf y Offset**: las esquinas agudas quedaban a menos distancia de la pedida.
+- **Máquina**: el búfer de GRBL podía desbordarse; una consulta de consola podía
+  contar como línea del trabajo; un reinicio del controlador no detenía el envío, y
+  desconectar durante un trabajo dejaba el láser moviéndose.
+- **SVG**: el tamaño de la página se aplicaba al dibujo, así que un cuadrado de
+  20 mm en una página de 100 mm se importaba a 100 mm.
+- **DXF**: arcos en pulgadas a escala doble, arcos de polilínea (bulge) perdidos y
+  dibujos en pies sin convertir.
+- **LightBurn**: asistencia de aire (`runBlower`), escala y espejo de imágenes y
+  textos, rotación de imágenes al exportar, y los cuatro orígenes de `.lbdev`.
+- **Edición**: duplicar, copiar y las matrices colocaban mal las selecciones
+  múltiples; una selección recién escalada se cortaba con el tamaño anterior;
+  booleanos y offset desplazaban el resultado; voltear ignoraba el giro; la línea de
+  Medir se quedaba en la capa y se cortaba; arrastrar asas de curva dejaba líneas
+  sueltas; y Apply Mask deshacía la rotación.
+- **Unidades**: el tamaño de la cama se mostraba en mm con la etiqueta `in`.
+- **Google Drive**: solo se listaban los 100 primeros archivos.
+- **Flatpak**: faltaba `fflate` en las fuentes sin conexión.
+
+### Añadido
+- **Colecciones de fuentes (`.ttc` / `.otc`)**: Arial, Times New Roman y muchas
+  familias de Windows/macOS viven en colecciones que `opentype.js` no sabe abrir,
+  así que no aparecían en el selector. Ahora se listan **una entrada por cara** y
+  se leen bajo demanda (`electron/fontCollection.ts`, `fonts:read` con
+  `ruta#índice`). También se detectan las **fuentes variables**: una cara con eje
+  `wght` aparece como regular y bold.
+
+### Rendimiento
+- **Suite de tests en la mitad de tiempo**: los tests corren ahora en dos entornos
+  (`node` para lógica pura, `jsdom` solo para componentes), de ~28 s a ~12 s, con
+  un test que impide que un fichero `node` use APIs del DOM.
+- **Benchmark del planificador** (`src/gcode/job.bench.test.ts`, `BENCH=1`): mide
+  dónde se va el tiempo al armar un trabajo. Con 200 rellenos son ~1,3 s, de los
+  que ~1,1 s son Paper.js y ~0,18 s el planificador; por eso el Web Worker para
+  GCode queda descartado de momento (ver `TODO.md`).
+
+### Seguridad
+- **Los ficheros solo se abren si el usuario los eligió**: `fs:readFile`,
+  `fs:writeFile` y `fs:readBinary` ya no aceptan cualquier ruta. El proceso
+  principal mantiene una lista de permisos (`electron/pathAllowList.ts`) que se
+  alimenta con el diálogo nativo, el drag & drop, la lista de recientes y lo ya
+  abierto; el resto responde `Access denied`. Las rutas se comparan tras
+  resolver enlaces simbólicos, así que un symlink no sirve para salir de la
+  carpeta permitida. La lista se vacía al recargar el renderer.
+
+### Corregido
+- **Arranque sin fuentes**: en sistemas sin ninguna fuente instalada (contenedores,
+  distros peladas, entornos Flatpak mínimos) Chromium abortaba dentro de Skia
+  (`FATAL: SkFontMgr_FontConfigInterface.cpp: Not implemented`) antes de crear la
+  ventana, así que OpenBurn no llegaba a abrirse. Ahora el proceso principal lo
+  detecta al arrancar, escribe un `fontconfig` que añade la Inter incluida y **se
+  reinicia una vez** con él; si aun así no hay fuentes, muestra un diálogo claro
+  en lugar de morir. Las máquinas con fuentes no ven ningún cambio
+  (`electron/fontFallback.ts`, e2e `e2e/startup-fonts.spec.ts`).
+
+### Cambiado
+- `scripts/flatpak-local.sh` deriva la versión de `package.json` en vez de llevar
+  el tag escrito a mano.
+- El gate de `.github/workflows/release.yml` valida CI **sobre el commit del
+  tag**, no sobre lo último de `main`, y el build hace checkout de ese commit.
+  `docs/DEVELOPMENT.md` documenta cómo re-taggear un release fallido.
+
+### Añadido
+- **Preview vectorial**: el Preview ya no dibuja un canvas de 780×500 fijo, sino
+  un **SVG** cuyo `viewBox` cubre la cama en milímetros. Hacer zoom mueve esa
+  caja en lugar de estirar píxeles, así que **no hay límite de nitidez**: líneas,
+  reglas y detalles de 1 µm se ven igual de nítidos a 400×. El recorrido se anima
+  por segmentos con `vectorEffect="non-scaling-stroke"`.
+- **Raster como textura**: el grabado de imágenes ya no se dibuja como líneas de
+  1 px que promediaban la potencia. La Preview reconstruye la **imagen real**
+  (`src/gcode/rasterTexture.ts`) rebobinando los `powers[]` de cada scanline con
+  la misma regla que el G-code (`powerForMove`), la colorea con la rampa de
+  potencia y la revela fila a fila. Respeta el dithering y los modos
+  continuos, y se ve pixelada al acercar, como LightBurn.
+
+### Cambiado
+- El Preview deja de usar `previewRaster.ts` (canvas + `ImageData`): toda la
+  geometría vive en `src/ui/previewPaths.ts`, con tests puros.
+
+## [0.11.1] - 2026-11-17
+
+Publicado después de 0.11.0, que salió sin estos cambios: reúne los arreglos
+para GitHub #1, #2 y #5.
+
+### Añadido
+- **Fuentes del sistema para cortar**: Preview, GCode, *Convert to Path* y la
+  exportación `.lbrn2` usan la tipografía del texto si está instalada
+  (`fc-list` en Linux, carpetas de fuentes en macOS/Windows). El selector de
+  texto muestra las familias instaladas. Si la fuente no está, el texto se
+  muestra con Inter, se avisa en la barra de estado y el nombre original queda
+  en `lightburnFontFamily` para recuperarlo al instalar la fuente.
+- **`fonts:list` / `fonts:read`** en el proceso principal con allow-list: el
+  renderer solo puede leer archivos que aparecieron en el listado
+  (`electron/fonts.ts`).
+- **Origen de cama en las cuatro esquinas**: *Settings → Machine → Origin* y el
+  panel Laser ofrecen *bottom-left*, *top-left*, *bottom-right* y *top-right*
+  (GitHub #5). `src/gcode/origin.ts` espeja X y/o Y al emitir el GCode, y los
+  valores antiguos o corruptos migran a `bottom-left`.
+- **Firmware xTool (D1 y similares)**: al conectar se envía `$I` y, si el
+  controlador responde `[XTool …]`, la app usa su juego de comandos (sondeo
+  `?\n`, jog `G91`/`G1 … S0`/`G90`/`M2`, ruido `ok:` ignorado). Con 1,5 s sin
+  respuesta se mantiene GRBL. Nuevo ajuste *Device → Firmware* (Auto-detect /
+  GRBL / xTool) para forzarlo. Lógica en `src/serial/dialect.ts`.
+- **Selector de puerto serie real en escritorio**: *Connect* muestra los puertos
+  del sistema (`/dev/ttyUSB0`, `COM3`, `/dev/cu.usbserial-…`) con el chip USB
+  descrito, preselecciona el adaptador y oculta los UART de la placa base.
+
+### Arreglado
+- **El texto importado de LightBurn ahora es editable** (GitHub #1): antes se
+  importaba solo el contorno de `<BackupPath>` y no se podía editar. Ahora se
+  crea un `Textbox` con la cadena (`Str`, ``&#10;`` como salto de línea), el
+  tamaño (`H`), la fuente (`Font`) y la alineación (`Ah`/`Av`); los contornos se
+  conservan en `lightburnBackupPath`. Verificado con `sveca2-slovenski.lbrn2`.
+- **El icono de ajustes es un engranaje**: el dibujo anterior (círculo con ocho
+  rayos) parecía el selector de tema claro/oscuro (GitHub #2).
+- El proceso principal ya no elige el primer puerto `tty` (a menudo
+  `/dev/ttyS0`): antes decía "conectado" mientras el GCode no llegaba a ningún
+  sitio. El puerto elegido se muestra en el panel Laser.
+- **Disconnect** cancela la lectura pendiente, así que el puerto se libera de
+  verdad para otros programas.
+- Las escrituras serie se serializan: un sondeo de estado que coincidía con un
+  comando ya no falla por el writer bloqueado ni tumba la conexión.
+
+### Limitaciones conocidas
+- xTool solo se validó en conexión y jog (D1, fw 40.30.002.01); el progreso del
+  trabajo puede adelantarse al cabezal y Pause/Stop no está verificado.
+- **La app no arranca en un sistema sin ninguna fuente instalada**: Chromium
+  aborta en Skia (`FATAL: Not implemented`) antes de crear la ventana. Es la
+  máxima urgencia para la próxima release (ver `TODO.md`).
+- Las colecciones `.ttc`/`.otc` (habituales en Windows y macOS) no se listan ni
+  se usan para cortar, porque opentype.js no las parsea como una sola cara.
+
+### Desarrollo
+- Tests nuevos: `electron/serialPort.test.ts` (catálogo USB, recomendación de
+  puerto y broker), `src/serial/transport.test.ts` (escrituras serializadas y
+  cierre), `src/ui/SerialPortDialog.test.tsx` y `src/serial/dialect.test.ts`.
+- Tests nuevos de este ciclo: `src/ui/icons.test.tsx`, `src/gcode/origin.test.ts`,
+  `src/state/store.test.ts` (migración de `openburn.device`),
+  `src/ui/common.origin.test.tsx`, `src/io/lightburn.test.ts` con fixtures en
+  `src/io/__fixtures__/`, `electron/fonts.test.ts` (parseo de `fc-list`,
+  heurística de nombres y allow-list) y `src/text/fontLibrary.test.ts` /
+  `src/ui/fontFamilies.test.ts` (resolución por peso/estilo y filtrado).
+- Contribuciones de [@pkkid](https://github.com/pkkid) (PRs #3 y #4).
+- El e2e de edición de nodos espera a que la herramienta rectángulo esté activa
+  antes de dibujar, en lugar de dar por hecho que la tecla `R` surtió efecto
+  (`e2e/nodes-snap.spec.ts`).
+
 ## [0.11.0] - 2026-11-13
 
 ### Añadido

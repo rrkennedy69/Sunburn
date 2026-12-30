@@ -3,6 +3,9 @@ export interface Pt {
   y: number;
 }
 
+/** Corner of the bed that holds machine zero (0,0). */
+export type BedOrigin = 'bottom-left' | 'top-left' | 'bottom-right' | 'top-right';
+
 export type SegmentKind = 'rapid' | 'cut';
 
 export interface PlanSegment {
@@ -13,6 +16,11 @@ export interface PlanSegment {
   power?: number;
   /** Per-point power for raster engraving (same length as points). */
   powers?: number[];
+  /**
+   * Fill line whose `powers` only switch the beam off for overscan or ramp it at
+   * the ends. Previews draw it as a toolpath, not as image pixels.
+   */
+  hatch?: boolean;
   /** mm / min */
   feed?: number;
   /** Z height in mm (only used when the device has a Z axis) */
@@ -103,13 +111,15 @@ export interface DeviceConfig {
   type: 'grbl';
   name: string;
   baudRate: number;
+  /** Controller dialect: detected on connect, or forced (see serial/dialect.ts) */
+  firmware: 'auto' | 'grbl' | 'xtool';
   /** Maximum S word value (GRBL usually 1000) */
   maxS: number;
   /** Rapid / travel speed in mm per minute */
   rapidRate: number;
   laserMode: 'M3' | 'M4';
   /** Bed origin corner used by the controller */
-  origin: 'bottom-left' | 'top-left';
+  origin: BedOrigin;
   /** Home the machine before each job */
   homeBeforeJob: boolean;
   /** Reorder cut segments to minimise travel */
@@ -130,6 +140,7 @@ export const DEFAULT_DEVICE: DeviceConfig = {
   type: 'grbl',
   name: 'GRBL',
   baudRate: 115200,
+  firmware: 'auto',
   maxS: 1000,
   rapidRate: 3000,
   laserMode: 'M4',

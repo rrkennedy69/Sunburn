@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import pkg from '../package.json';
 import { PAGES_BASE, resolvePagesBase } from './pagesBase';
 
 describe('GitHub Pages base path', () => {
@@ -15,5 +16,13 @@ describe('GitHub Pages base path', () => {
     expect(resolvePagesBase('build', 'Sunburn')).toBe('/Sunburn/');
     expect(resolvePagesBase('build', '/Sunburn')).toBe('/Sunburn/');
     expect(resolvePagesBase('build', '/')).toBe('/');
+  });
+
+  it('builds the desktop app with relative assets (regression: blank window)', () => {
+    const scripts: Record<string, string> = pkg.scripts;
+    for (const name of ['build', 'dev:build', 'docs:screenshots', 'docs:icon']) {
+      expect(scripts[name], name).toContain('--base ./');
+    }
+    expect(scripts['build:web']).not.toContain('--base');
   });
 });

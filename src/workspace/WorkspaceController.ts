@@ -30,6 +30,7 @@ import {
   type ToolId,
   type WorkspaceApi,
 } from '@/state/store';
+import { editorCovered } from '@/core/overlay';
 import { buildDocument, parseDocument, serializeDocument } from '@/core/serialize';
 import { HistoryBuffer } from './history';
 import {
@@ -48,10 +49,13 @@ import { booleanObjects, isConvertible, objectToPathData } from '@/geometry/pape
 import { offsetPathData } from '@/geometry/offset';
 import { objectContours } from '@/gcode/geometry';
 import { parseDxf } from '@/core/dxf';
+import { formatLength } from '@/core/units';
+import { dropStroke, geometryBounds, scaleAbout, type Bounds } from '@/geometry/bounds';
 import { prepareSvgForImport, applySvgPhysicalSize } from '@/io/svg';
 import { findImageLayer } from './layers';
 import { applyNumericSingle, resolveSizePatch } from './numeric';
 import { liveMeasure } from './measure';
+import { addGuide, guideAt, guideShapes, guideTargets, snapToGuide } from './guides';
 import {
   buildPath,
   insertNode,
@@ -71,6 +75,7 @@ import {
   intersectionTargets,
   snapDragDelta,
   snapPoint,
+  snapRadiusScene,
   targetsForShape,
   type SnapKind,
   type SnapOptions,
@@ -97,8 +102,18 @@ import {
 } from '@/io/lightburn';
 
 // Serialize our per-object layer assignment along with everything else.
-FabricObject.customProperties = ['layerId', 'cutOverride', 'imageAdjust', 'zOffset', 'cutPriority'];
-Group.customProperties = ['layerId', 'cutOverride', 'imageAdjust', 'zOffset', 'cutPriority'];
+const CUSTOM_PROPERTIES = [
+  'layerId',
+  'cutOverride',
+  'imageAdjust',
+  'zOffset',
+  'cutPriority',
+  // Text opened from LightBurn: its original outlines and font name.
+  'lightburnBackupPath',
+  'lightburnFontFamily',
+];
+FabricObject.customProperties = CUSTOM_PROPERTIES;
+Group.customProperties = CUSTOM_PROPERTIES;
 
 const SELECTION_ACCENT = '#3f8fdd';
 
@@ -135,6 +150,8 @@ export class WorkspaceController implements WorkspaceApi {
   private snapGuides: Line[] = [];
   /** Objects being dragged, so a selection never snaps to itself. */
   private dragSnap: Set<string> | null = null;
+  /** Guide being dragged out of (or along) a ruler, in scene units. */
+  private guideDrag: { axis: 'x' | 'y'; value: number } | null = null;
 
   private drawing: DrawState | null = null;
   private panning = false;
@@ -292,6 +309,7 @@ export class WorkspaceController implements WorkspaceApi {
       if (s.tool === 'node') this.rebuildNodeHandles();
       else this.clearNodeHandles();
     }
+    const guides = s.doc.guides ?? [];
     const bgKey = [
       s.doc.bed.width,
       s.doc.bed.height,
@@ -299,6 +317,7 @@ export class WorkspaceController implements WorkspaceApi {
       s.gridSize,
       s.showGrid,
       s.doc.units,
+      guides.map((g) => `${g.axis}${g.position}`).join(','),
     ].join('|');
     if (bgKey !== this.lastBgKey) {
       this.lastBgKey = bgKey;
@@ -309,9 +328,31 @@ export class WorkspaceController implements WorkspaceApi {
         showGrid: s.showGrid,
         showOutline: s.doc.bed.showOutline,
         units: s.doc.units,
+        guides,
       });
     }
   };
+
+  /**
+   * Remove the ruler guide closest to the pointer (within the snap radius).
+   * Returns whether one was removed, so Delete only falls through to the
+   * selection when there is no guide under the cursor.
+   */
+  private deleteGuideUnderPointer(): boolean {
+    const guides = store.getState().doc.guides ?? [];
+    if (guides.length === 0 || this.canvas.getActiveObject()) return false;
+    const x = this.lastCursorStoreX;
+    const y = this.lastCursorStoreY;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+
+    const radius = snapRadiusScene(this.snapOptions());
+    const hit = guideAt(guides, { x, y }, radius);
+    if (hit < 0) return false;
+
+    store.setGuides(guides.filter((_, index) => index !== hit));
+    this.setStatus('Guide removed');
+    return true;
+  }
 
   private updateCursorStyle(): void {
     const tool = store.getState().tool;
@@ -354,6 +395,14 @@ export class WorkspaceController implements WorkspaceApi {
         return;
       }
       if (e.button === 2) return;
+      if (e.button === 0 && ['select', 'node'].includes(store.getState().tool)) {
+        const ruler = this.isOverRuler(e);
+        if (ruler) {
+          this.guideDrag = { axis: ruler, value: this.sceneAlong(ruler, e) };
+          this.canvas.defaultCursor = ruler === 'x' ? 'col-resize' : 'row-resize';
+          return;
+        }
+      }
       if (this.mirrorMode || this.rotate2Mode) {
         if (e.button === 0) this.handleTransformClick(this.canvas.getScenePoint(e));
         return;
@@ -396,6 +445,10 @@ export class WorkspaceController implements WorkspaceApi {
         }
         return;
       }
+      if (this.guideDrag) {
+        this.guideDrag.value = this.sceneAlong(this.guideDrag.axis, e);
+        return;
+      }
       const p = this.canvas.getScenePoint(e);
       if (this.mirrorMode || this.rotate2Mode) this.handleTransformMove(p);
       if (this.drawing) this.updateDraw(p);
@@ -407,6 +460,16 @@ export class WorkspaceController implements WorkspaceApi {
     });
 
     this.canvas.on('mouse:up', () => {
+      if (this.guideDrag) {
+        const { axis, value } = this.guideDrag;
+        this.guideDrag = null;
+        this.updateCursorStyle();
+        store.setGuides(addGuide(store.getState().doc.guides ?? [], axis, value));
+        const { units } = store.getState().doc;
+        this.setStatus(`Guide added at ${formatLength(value, units)}`);
+        this.canvas.requestRenderAll();
+        return;
+      }
       this.endMeasure();
       if (this.panning) {
         this.panning = false;
@@ -477,6 +540,26 @@ export class WorkspaceController implements WorkspaceApi {
       // keep background aligned with the fabric viewport
       this.bg.render();
     });
+  }
+
+  /**
+   * `true` when the pointer is over a ruler band. Guides are created and moved
+   * by dragging out of them, like every other vector editor.
+   */
+  private isOverRuler(e: MouseEvent): 'x' | 'y' | null {
+    const rect = this.host.getBoundingClientRect();
+    const { width, height } = BackgroundRenderer.rulerBands();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    if (y <= height && x > width) return 'y'; // top band → horizontal guide
+    if (x <= width && y > height) return 'x'; // left band → vertical guide
+    return null;
+  }
+
+  /** Scene coordinate of the pointer along the given axis. */
+  private sceneAlong(axis: 'x' | 'y', e: MouseEvent): number {
+    const point = this.canvas.getScenePoint(e);
+    return axis === 'x' ? point.x : point.y;
   }
 
   private isPanTrigger(e: MouseEvent): boolean {
@@ -673,6 +756,13 @@ export class WorkspaceController implements WorkspaceApi {
     if (store.getState().snapSettings.intersections && list.length > 1) {
       targets.push(...intersectionTargets(list));
     }
+    // Ruler guides participate in snapping like any other target.
+    const doc = store.getState().doc;
+    targets.push(...guideTargets(doc.guides ?? []));
+    const guideLines = guideShapes(doc.guides ?? [], doc.bed);
+    if (store.getState().snapSettings.intersections && guideLines.length > 0 && list.length > 0) {
+      targets.push(...intersectionTargets([...list, ...guideLines]));
+    }
     return targets;
   }
 
@@ -717,8 +807,10 @@ export class WorkspaceController implements WorkspaceApi {
 
   /** Helpers drawn by the editor (node handles, guides) are not snap targets. */
   private isAuxiliaryObject(obj: FabricObject): boolean {
-    const tagged = obj as FabricObject & { isNodeHandle?: boolean; isSnapGuide?: boolean; isAuxiliary?: boolean };
-    return tagged.isNodeHandle === true || tagged.isSnapGuide === true || tagged.isAuxiliary === true;
+    const tagged = obj as FabricObject & Record<string, unknown>;
+    return ['isNodeHandle', 'isNodeControl', 'isSnapGuide', 'isAuxiliary', 'isGuide'].some(
+      (flag) => tagged[flag] === true,
+    );
   }
 
   /**
@@ -780,17 +872,11 @@ export class WorkspaceController implements WorkspaceApi {
     );
     this.drawSnapGuides(snap.guideX, snap.guideY);
     if (snap.dx === 0 && snap.dy === 0) return;
-    if (active instanceof ActiveSelection) {
-      for (const obj of active.getObjects()) {
-        obj.left = (obj.left ?? 0) + snap.dx;
-        obj.top = (obj.top ?? 0) + snap.dy;
-        obj.setCoords();
-      }
-    } else {
-      active.left = (active.left ?? 0) + snap.dx;
-      active.top = (active.top ?? 0) + snap.dy;
-      active.setCoords();
-    }
+    // Fabric places the selection from the pointer on every move, so shifting
+    // the selection itself never adds up between frames.
+    active.left = (active.left ?? 0) + snap.dx;
+    active.top = (active.top ?? 0) + snap.dy;
+    active.setCoords();
   }
 
   private clearSnapGuides(): void {
@@ -914,7 +1000,8 @@ export class WorkspaceController implements WorkspaceApi {
         strokeWidth: this.hairlineWidth(),
         objectCaching: false,
       });
-      (obj as FabricObject & { isMeasure?: boolean }).isMeasure = true;
+      (obj as FabricObject & { isAuxiliary?: boolean }).isAuxiliary = true;
+      obj.set({ excludeFromExport: true, selectable: false, evented: false });
     }
 
     if (obj) {
@@ -962,7 +1049,8 @@ export class WorkspaceController implements WorkspaceApi {
       line.set({ x1: start.x, y1: start.y, x2: s.x, y2: s.y });
       if (d.tool === 'measure') {
         const len = Math.hypot(s.x - start.x, s.y - start.y);
-        this.setStatus(`Length: ${len.toFixed(2)} mm`);
+        const { units } = store.getState().doc;
+        this.setStatus(`Length: ${formatLength(len, units)}`);
       }
     } else if (d.tool === 'polygon') {
       const radius = Math.hypot(s.x - start.x, s.y - start.y);
@@ -977,6 +1065,13 @@ export class WorkspaceController implements WorkspaceApi {
     const d = this.drawing;
     this.drawing = null;
     if (!d || !d.obj) return;
+
+    // A measured line is only a readout: the length stays in the status bar.
+    if (d.tool === 'measure') {
+      this.canvas.remove(d.obj);
+      this.canvas.requestRenderAll();
+      return;
+    }
 
     const b = d.obj.getBoundingRect();
     const tiny = b.width < 0.4 && b.height < 0.4;
@@ -1161,29 +1256,6 @@ export class WorkspaceController implements WorkspaceApi {
     return { left: minX, top: minY, width: maxX - minX, height: maxY - minY };
   }
 
-  /**
-   * Paper.js returns path data in a normalised coordinate space, so we re-align
-   * generated geometry against the bounds it came from.
-   */
-  private alignPathTo(
-    path: FabricObject,
-    target: { left: number; top: number; width: number; height: number },
-    anchor: 'topleft' | 'center',
-  ): void {
-    path.setCoords();
-    const b = path.getBoundingRect();
-    const dx =
-      anchor === 'center'
-        ? target.left + target.width / 2 - (b.left + b.width / 2)
-        : target.left - b.left;
-    const dy =
-      anchor === 'center'
-        ? target.top + target.height / 2 - (b.top + b.height / 2)
-        : target.top - b.top;
-    path.set({ left: (path.left ?? 0) + dx, top: (path.top ?? 0) + dy });
-    path.setCoords();
-  }
-
   private syncSelection(): void {
     const objs = this.canvas.getActiveObjects();
     if (objs.length > 0 && objs.every((o) => this.isNodeHandle(o))) {
@@ -1232,8 +1304,9 @@ export class WorkspaceController implements WorkspaceApi {
   // small square per handle, and every interaction rewrites the whole path.
   // -------------------------------------------------------------------------
 
+  /** Node handles, guide lines and everything else the editor draws for itself. */
   private isNodeHandle(obj: FabricObject | null): boolean {
-    return !!obj && (obj as FabricObject & { isNodeHandle?: boolean }).isNodeHandle === true;
+    return !!obj && this.isAuxiliaryObject(obj);
   }
 
   private commandToScene(path: FabricPath, x: number, y: number): Point {
@@ -1279,9 +1352,8 @@ export class WorkspaceController implements WorkspaceApi {
     const previous = this.suppressHistory;
     this.suppressHistory = true;
     for (const h of this.nodeHandles) this.canvas.remove(h.circle);
-    for (const c of this.nodeControls) this.canvas.remove(c.shape);
+    this.removeNodeControls();
     this.nodeHandles = [];
-    this.nodeControls = [];
     this.nodeTarget?.set({ hasControls: true, hasBorders: true });
     this.nodeTarget = null;
     this.suppressHistory = previous;
@@ -1411,12 +1483,51 @@ export class WorkspaceController implements WorkspaceApi {
     this.suppressHistory = previous;
   }
 
+  private removeNodeControls(): void {
+    for (const { shape, guide } of this.nodeControls) this.canvas.remove(shape, guide);
+    this.nodeControls = [];
+  }
+
+  /**
+   * Move the existing squares and guide lines when the model still has the same
+   * handles. Replacing them would remove the one being dragged and end the drag.
+   */
+  private updateNodeControls(model: Subpath[], zoom: number): boolean {
+    const path = this.nodeTarget;
+    if (!path || this.nodeControls.length === 0) return false;
+    const total = model.reduce(
+      (sum, sub) =>
+        sum +
+        sub.nodes.reduce((n, node) => n + (node.handleIn ? 1 : 0) + (node.handleOut ? 1 : 0), 0),
+      0,
+    );
+    if (total !== this.nodeControls.length) return false;
+    const updates: (() => void)[] = [];
+    for (const { shape, guide } of this.nodeControls) {
+      const tag = shape as Rect & { subIndex: number; nodeIndex: number; side: 'in' | 'out' };
+      const node = model[tag.subIndex]?.nodes[tag.nodeIndex];
+      const point = tag.side === 'in' ? node?.handleIn : node?.handleOut;
+      if (!node || !point) return false;
+      const a = this.commandToScene(path, node.anchor.x, node.anchor.y);
+      const p = this.commandToScene(path, point.x, point.y);
+      updates.push(() => {
+        const strokeWidth = HAIRLINE_PX / zoom;
+        shape.set({ left: p.x, top: p.y, width: 6 / zoom, height: 6 / zoom, strokeWidth });
+        shape.setCoords();
+        guide.set({ x1: a.x, y1: a.y, x2: p.x, y2: p.y, strokeWidth });
+        guide.setCoords();
+      });
+    }
+    updates.forEach((update) => update());
+    return true;
+  }
+
   /** Small squares on the Bezier handles, plus the guideline to the anchor. */
   private rebuildNodeControls(model: Subpath[], zoom: number): void {
     const path = this.nodeTarget;
     if (!path) return;
-    for (const control of this.nodeControls) this.canvas.remove(control.shape);
-    this.nodeControls = [];
+    if (this.updateNodeControls(model, zoom)) return;
+    this.removeNodeControls();
     model.forEach((sub, subIndex) => {
       sub.nodes.forEach((node, nodeIndex) => {
         const sides: ('in' | 'out')[] = [];
@@ -1477,13 +1588,13 @@ export class WorkspaceController implements WorkspaceApi {
     if (tagged.subIndex === undefined || tagged.nodeIndex === undefined) return;
     const model = this.nodeModel();
     if (!model) return;
-    // Snap the anchor to its own path (so it merges with a vertex), to other
-    // objects and to the grid.
+    // Snap the anchor to other objects and to the grid, never to its own path:
+    // the anchor is one of its corners and would hold on to itself.
     const raw = { x: circle.left ?? 0, y: circle.top ?? 0 };
     const snapped = this.snapTargetFor(
       new Point(raw.x, raw.y),
       'both',
-      new Set(this.canvas.getObjects().filter((o) => o !== this.nodeTarget && !this.isNodeHandle(o) && !this.isAuxiliaryObject(o)).map((o) => this.objectId(o))),
+      new Set([this.objectId(this.nodeTarget)]),
     );
     const scenePoint = snapped ?? new Point(raw.x, raw.y);
     const local = this.sceneToPathPoint(this.nodeTarget, { x: scenePoint.x, y: scenePoint.y });
@@ -1531,9 +1642,8 @@ export class WorkspaceController implements WorkspaceApi {
     const previous = this.suppressHistory;
     this.suppressHistory = true;
     for (const h of this.nodeHandles) this.canvas.remove(h.circle);
-    for (const control of this.nodeControls) this.canvas.remove(control.shape);
+    this.removeNodeControls();
     this.nodeHandles = [];
-    this.nodeControls = [];
     this.suppressHistory = previous;
     this.nodeTarget = null;
     this.rebuildNodeHandlesFor(path, result.subpaths, `${best.subIndex}:${result.insertedIndex}`);
@@ -1640,6 +1750,9 @@ export class WorkspaceController implements WorkspaceApi {
   }
 
   redo(): void {
+    // An edit still waiting to be recorded starts a new branch.
+    if (this.historyTimer) window.clearTimeout(this.historyTimer);
+    this.commitHistory();
     const next = this.history.redo(this.currentSnapshot);
     if (next === null) return;
     this.currentSnapshot = next;
@@ -1678,15 +1791,20 @@ export class WorkspaceController implements WorkspaceApi {
   // Workspace API implementation
   // -------------------------------------------------------------------------
 
-  newDocument(): void {
+  setGuides(guides: OpenBurnDocument['guides']): void {
+    store.setGuides(guides);
+  }
+
+  async newDocument(): Promise<void> {
     const empty = buildDocument({
       name: 'Untitled',
       units: store.getState().doc.units,
       bed: store.getState().doc.bed,
       layers: store.getState().doc.layers,
       canvas: { version: '6', objects: [] },
+      guides: [],
     });
-    this.applyDocument(empty, null);
+    await this.applyDocument(empty, null);
     this.setStatus('New document');
   }
 
@@ -1699,6 +1817,7 @@ export class WorkspaceController implements WorkspaceApi {
       bed: s.doc.bed,
       layers: s.doc.layers,
       canvas: this.canvas.toObject(['layerId']),
+      guides: s.doc.guides ?? [],
       pages: s.doc.pages,
       createdAt: s.doc.meta.createdAt,
     });
@@ -2011,15 +2130,19 @@ export class WorkspaceController implements WorkspaceApi {
       saveAs ? null : s.filePath,
     );
     if (!path) return;
-    const saved = { ...doc, meta: { ...doc.meta, name: baseName(path) } };
+    const name = baseName(path);
+    const saved = { ...doc, meta: { ...doc.meta, name } };
+    // The project may have been edited while the file was being written.
+    const now = store.getState().doc;
+    const canvasNow = this.snapshot();
+    const edited = now !== s.doc || canvasNow !== JSON.stringify(doc.canvas);
     store.setState({
-      doc: saved,
+      doc: { ...now, meta: { ...now.meta, name } },
       filePath: path,
-      dirty: false,
+      dirty: edited,
     });
     await addRecentFile(path);
     await rememberProject(saved, filesystemPath(path));
-    this.currentSnapshot = this.snapshot();
     this.setStatus('Saved');
   }
 
@@ -2062,6 +2185,8 @@ export class WorkspaceController implements WorkspaceApi {
       return;
     }
     const layer = this.activeLayer();
+    // Stroke widths from the file would shift shapes against each other.
+    valid.forEach(dropStroke);
     let target: FabricObject;
     if (valid.length === 1) {
       target = valid[0];
@@ -2069,10 +2194,10 @@ export class WorkspaceController implements WorkspaceApi {
       target = util.groupSVGElements(valid, options);
     }
     target.setCoords();
-    this.scaleToPhysicalSize(target, prep.widthMm, prep.heightMm);
+    if (prep.scale) scaleAbout([target], { x: 0, y: 0 }, prep.scale, prep.scale);
     this.canvas.add(target);
     this.assignLayerDeep(target, layer.id);
-    this.fitImported(target);
+    this.fitImported([target]);
     this.placeImportedAt([target], at);
     target.setCoords();
     this.canvas.setActiveObject(target);
@@ -2087,23 +2212,20 @@ export class WorkspaceController implements WorkspaceApi {
 
   private importDxf(text: string, at?: { x: number; y: number }): void {
     const objects = parseDxf(text);
+    const before = this.geometryBoundsOf(objects);
+    this.fitImported(objects);
+    this.placeImportedAt(objects, at);
+    const scaled = this.geometryBoundsOf(objects).width < before.width * 0.999;
     const layer = this.activeLayer();
     for (const obj of objects) {
       this.assignLayerDeep(obj, layer.id);
       this.canvas.add(obj);
       obj.setCoords();
     }
-    const first = objects[0];
-    if (first) {
-      this.fitImported(first);
-      this.placeImportedAt(objects, at);
-      first.setCoords();
-      this.canvas.setActiveObject(first);
-      this.zoomToFitSelection();
-    }
+    this.reselect(objects);
+    this.zoomToFitSelection();
     this.afterChange();
-    this.syncSelection();
-    this.setStatus('DXF imported');
+    this.setStatus(scaled ? 'DXF imported — scaled down to fit the bed' : 'DXF imported');
   }
 
   private async importImage(dataUrl: string, at?: { x: number; y: number }): Promise<void> {
@@ -2132,39 +2254,6 @@ export class WorkspaceController implements WorkspaceApi {
     this.setStatus(`Image imported on ${layer.name}`);
   }
 
-  /**
-   * Force an imported object to a physical size in mm. The SVG is parsed at
-   * viewBox scale (1) so this is the only scaling applied to the artwork.
-   */
-  private scaleToPhysicalSize(obj: FabricObject, widthMm: number | null, heightMm: number | null): void {
-    if (!widthMm || !heightMm || widthMm <= 0 || heightMm <= 0) return;
-    obj.setCoords();
-    const before = obj.getBoundingRect();
-    if (before.width <= 0 || before.height <= 0) return;
-
-    const sx = widthMm / before.width;
-    const sy = heightMm / before.height;
-    if (!Number.isFinite(sx) || !Number.isFinite(sy) || sx <= 0 || sy <= 0) return;
-
-    // Keep the artwork's aspect ratio if the declared size disagrees with it.
-    const scale = Math.min(sx, sy);
-    if (Math.abs(scale - 1) < 1e-6) return;
-
-    obj.set({
-      scaleX: (obj.scaleX ?? 1) * scale,
-      scaleY: (obj.scaleY ?? 1) * scale,
-    });
-    obj.setCoords();
-
-    // Scaling happens around the origin; restore the original top-left corner.
-    const after = obj.getBoundingRect();
-    obj.set({
-      left: (obj.left ?? 0) + (before.left - after.left),
-      top: (obj.top ?? 0) + (before.top - after.top),
-    });
-    obj.setCoords();
-  }
-
   /** Move a group of freshly imported objects so its top-left sits at `at`. */
   private placeImportedAt(objects: FabricObject[], at?: { x: number; y: number }): void {
     if (!at || objects.length === 0) return;
@@ -2179,29 +2268,34 @@ export class WorkspaceController implements WorkspaceApi {
     }
   }
 
-  private fitImported(obj: FabricObject): void {
-    const bed = store.getState().doc.bed;
-    const b = obj.getBoundingRect();
-    if (b.width <= 0 || b.height <= 0) return;
-    const maxW = bed.width;
-    const maxH = bed.height;
-    let scale = 1;
-    if (b.width > maxW || b.height > maxH) {
-      scale = Math.min(maxW / b.width, maxH / b.height) * 0.95;
+  /** Bring imported artwork onto the bed, scaling it down only if it is larger. */
+  private fitImported(objects: FabricObject[]): void {
+    const { width, height } = store.getState().doc.bed;
+    const b = this.geometryBoundsOf(objects);
+    if (b.width <= 0 && b.height <= 0) return;
+    const from = { x: b.left, y: b.top };
+    if (b.width > width || b.height > height) {
+      const scale = 0.95 * Math.min(width / Math.max(b.width, 1e-6), height / Math.max(b.height, 1e-6));
+      scaleAbout(objects, from, scale, scale, { x: 0, y: 0 });
+      return;
     }
-    if (scale !== 1) {
-      obj.set({
-        scaleX: (obj.scaleX ?? 1) * scale,
-        scaleY: (obj.scaleY ?? 1) * scale,
-        left: 0,
-        top: 0,
-      });
-    } else if (b.left < 0 || b.top < 0 || b.left + b.width > bed.width || b.top + b.height > bed.height) {
-      obj.set({
-        left: (obj.left ?? 0) - b.left + 5,
-        top: (obj.top ?? 0) - b.top + 5,
-      });
-    }
+    // Keep the position from the file where it is on the bed.
+    const inside = (start: number, size: number, bed: number) =>
+      start >= 0 && start + size <= bed ? start : Math.min(5, bed - size);
+    const to = { x: inside(b.left, b.width, width), y: inside(b.top, b.height, height) };
+    if (to.x !== from.x || to.y !== from.y) scaleAbout(objects, from, 1, 1, to);
+  }
+
+  private geometryBoundsOf(objects: FabricObject[]): Bounds {
+    const boxes = objects.map(geometryBounds);
+    const left = Math.min(...boxes.map((b) => b.left));
+    const top = Math.min(...boxes.map((b) => b.top));
+    return {
+      left,
+      top,
+      width: Math.max(...boxes.map((b) => b.left + b.width)) - left,
+      height: Math.max(...boxes.map((b) => b.top + b.height)) - top,
+    };
   }
 
   private assignLayerDeep(obj: FabricObject, layerId: string): void {
@@ -2250,10 +2344,19 @@ export class WorkspaceController implements WorkspaceApi {
     this.setStatus('Deleted');
   }
 
+  /** The selected objects in scene coordinates (members of a selection are relative to it). */
+  private serializeSelection(): Record<string, unknown>[] {
+    const objs = this.canvas.getActiveObjects();
+    this.canvas.discardActiveObject();
+    const data = objs.map((o) => o.toObject(['layerId']) as Record<string, unknown>);
+    this.reselect(objs);
+    return data;
+  }
+
   copySelection(): void {
     const objs = this.canvas.getActiveObjects();
     if (objs.length === 0) return;
-    this.clipboard = objs.map((o) => o.toObject(['layerId']) as Record<string, unknown>);
+    this.clipboard = this.serializeSelection();
     this.setStatus(`Copied ${objs.length} object(s)`);
   }
 
@@ -2304,8 +2407,7 @@ export class WorkspaceController implements WorkspaceApi {
   }
 
   selectAll(): void {
-    const objs = this.canvas.getObjects();
-    this.reselect(objs);
+    this.reselect(this.canvas.getObjects().filter((o) => !this.isNodeHandle(o)));
   }
 
   /** Ctrl+Shift+I — select everything that is not currently selected. */
@@ -2327,6 +2429,8 @@ export class WorkspaceController implements WorkspaceApi {
 
   /** Alt+D — remove objects whose geometry and position are identical. */
   deleteDuplicates(): void {
+    // Members of a selection have relative coordinates and would not compare.
+    this.canvas.discardActiveObject();
     const seen = new Set<string>();
     const duplicates: FabricObject[] = [];
     for (const obj of this.canvas.getObjects()) {
@@ -2623,11 +2727,17 @@ export class WorkspaceController implements WorkspaceApi {
       const cx = b.left + b.width / 2;
       const cy = b.top + b.height / 2;
       for (const o of objs) {
-        if (axis === 'h') o.set({ scaleX: -(o.scaleX ?? 1) });
-        else o.set({ scaleY: -(o.scaleY ?? 1) });
-        const nb = o.getBoundingRect();
-        if (axis === 'h') o.set({ left: (o.left ?? 0) + (cx - (nb.left + nb.width / 2)) * 2 });
-        else o.set({ top: (o.top ?? 0) + (cy - (nb.top + nb.height / 2)) * 2 });
+        const center = o.getCenterPoint();
+        // Mirroring turns the angle around too.
+        o.set({ angle: -(o.angle ?? 0) });
+        if (axis === 'h') o.set({ flipX: !o.flipX });
+        else o.set({ flipY: !o.flipY });
+        o.setCoords();
+        const now = o.getCenterPoint();
+        o.set({
+          left: (o.left ?? 0) + (axis === 'h' ? 2 * cx - center.x : center.x) - now.x,
+          top: (o.top ?? 0) + (axis === 'v' ? 2 * cy - center.y : center.y) - now.y,
+        });
       }
     });
   }
@@ -2754,7 +2864,6 @@ export class WorkspaceController implements WorkspaceApi {
       this.setStatus('Convert text to a path before using boolean operations');
       return;
     }
-    const bounds = this.selectionBounds(objs);
     try {
       const result = booleanObjects(objs, op);
       if (!result) {
@@ -2766,13 +2875,13 @@ export class WorkspaceController implements WorkspaceApi {
       const path = new FabricPath(result.pathData, {
         fill: 'transparent',
         stroke: layer.color,
-        strokeWidth: HAIRLINE_PX / this.canvas.getZoom(),
+        strokeWidth: 0, // the hairline is added by the layer style
         strokeUniform: true,
         objectCaching: false,
       });
       this.assignLayer(path, layer.id);
       this.canvas.add(path);
-      this.alignPathTo(path, bounds, 'topleft');
+      path.setCoords();
       this.canvas.setActiveObject(path);
       this.canvas.requestRenderAll();
       this.afterChange();
@@ -2793,7 +2902,6 @@ export class WorkspaceController implements WorkspaceApi {
     const created: FabricObject[] = [];
     for (const o of objs) {
       if (!isConvertible(o)) continue;
-      const sourceBounds = o.getBoundingRect();
       const data = objectToPathData(o);
       if (!data) continue;
       const offset = offsetPathData(data, distance);
@@ -2801,13 +2909,13 @@ export class WorkspaceController implements WorkspaceApi {
       const path = new FabricPath(offset, {
         fill: 'transparent',
         stroke: layer.color,
-        strokeWidth: HAIRLINE_PX / this.canvas.getZoom(),
+        strokeWidth: 0,
         strokeUniform: true,
         objectCaching: false,
       });
       this.assignLayer(path, layer.id);
       this.canvas.add(path);
-      this.alignPathTo(path, sourceBounds, 'center');
+      path.setCoords();
       created.push(path);
     }
     if (created.length) {
@@ -2818,63 +2926,66 @@ export class WorkspaceController implements WorkspaceApi {
   }
 
   arrayGrid(rows: number, cols: number, dx: number, dy: number): void {
-    const objs = this.canvas.getActiveObjects();
-    if (objs.length === 0) return;
-    const created: FabricObject[] = [];
-    void (async () => {
-      for (let r = 0; r < rows; r += 1) {
-        for (let c = 0; c < cols; c += 1) {
-          if (r === 0 && c === 0) continue;
-          const clones = await util.enlivenObjects(
-            objs.map((o) => o.toObject(['layerId'])) as never[],
-          );
-          for (const clone of clones as unknown as FabricObject[]) {
-            clone.set({
-              left: (clone.left ?? 0) + c * dx,
-              top: (clone.top ?? 0) + r * dy,
-            });
-            this.canvas.add(clone);
-            clone.setCoords();
-            created.push(clone);
-          }
-        }
+    const places: ((clone: FabricObject) => void)[] = [];
+    for (let r = 0; r < rows; r += 1) {
+      for (let c = 0; c < cols; c += 1) {
+        if (r === 0 && c === 0) continue;
+        places.push((clone) =>
+          clone.set({ left: (clone.left ?? 0) + c * dx, top: (clone.top ?? 0) + r * dy }),
+        );
       }
-      this.reselect([...objs, ...created]);
-      this.afterChange();
-      this.setStatus(`Grid array ${rows}×${cols}`);
-    })();
+    }
+    void this.addCopies(places, `Grid array ${rows}×${cols}`);
   }
 
+  /**
+   * Copies on a circle. The original stays where it is, at `startAngle` on the
+   * circle, and every copy is turned along with its position.
+   */
   arrayCircular(count: number, radius: number, startAngle: number): void {
     const objs = this.canvas.getActiveObjects();
     if (objs.length === 0) return;
     const b = this.selectionBounds(objs);
-    const cx = b.left + b.width / 2;
-    const cy = b.top + b.height / 2;
+    const start = util.degreesToRadians(startAngle);
+    const center = new Point(
+      b.left + b.width / 2 - radius * Math.cos(start),
+      b.top + b.height / 2 - radius * Math.sin(start),
+    );
+    const places: ((clone: FabricObject) => void)[] = [];
+    for (let i = 1; i < count; i += 1) {
+      const step = (360 / count) * i;
+      places.push((clone) => {
+        const at = clone.getCenterPoint().rotate(util.degreesToRadians(step), center);
+        clone.set({ angle: (clone.angle ?? 0) + step });
+        clone.setPositionByOrigin(at, 'center', 'center');
+      });
+    }
+    void this.addCopies(places, `Circular array ×${count}`);
+  }
+
+  /** Add one copy of the selection per entry, moved into place by it. */
+  private async addCopies(
+    places: ((clone: FabricObject) => void)[],
+    status: string,
+  ): Promise<void> {
+    const objs = this.canvas.getActiveObjects();
+    if (objs.length === 0) return;
+    const data = this.serializeSelection();
     const created: FabricObject[] = [];
-    void (async () => {
-      for (let i = 1; i < count; i += 1) {
-        const a = ((startAngle + (360 / count) * i) * Math.PI) / 180;
-        const clones = await util.enlivenObjects(
-          objs.map((o) => o.toObject(['layerId'])) as never[],
-        );
-        for (const clone of clones as unknown as FabricObject[]) {
-          const ox = (clone.left ?? 0) - cx;
-          const oy = (clone.top ?? 0) - cy;
-          clone.set({
-            left: cx + radius + ox * Math.cos(a) - oy * Math.sin(a),
-            top: cy + ox * Math.sin(a) + oy * Math.cos(a),
-            angle: (clone.angle ?? 0) + (360 / count) * i,
-          });
-          this.canvas.add(clone);
-          clone.setCoords();
-          created.push(clone);
-        }
+    for (const place of places) {
+      const clones = await util.enlivenObjects(data as never[]);
+      for (const clone of clones as unknown as FabricObject[]) {
+        place(clone);
+        this.canvas.add(clone);
+        clone.setCoords();
+        created.push(clone);
       }
-      this.reselect([...objs, ...created]);
-      this.afterChange();
-      this.setStatus(`Circular array ×${count}`);
-    })();
+    }
+    // Leave the old selection first, or its members would be added relative to it.
+    this.canvas.discardActiveObject();
+    this.reselect([...objs, ...created]);
+    this.afterChange();
+    this.setStatus(status);
   }
 
   setLayerOfSelection(layerId: string): void {
@@ -2920,6 +3031,7 @@ export class WorkspaceController implements WorkspaceApi {
   flashLayer(layerId: string): void {
     const matches = this.canvas
       .getObjects()
+      .filter((o) => !this.isNodeHandle(o))
       .filter((o) => (o as FabricObject & { layerId?: string }).layerId === layerId);
     if (matches.length === 0) return;
     const previous = matches.map((o) => o.opacity);
@@ -3005,7 +3117,9 @@ export class WorkspaceController implements WorkspaceApi {
       });
     } else {
       const resolved = resolveSizePatch(before, patch, lockAspect);
-      this.withSelectionObjects(() => this.applyNumericGroup(objs, before, resolved));
+      // Read before the selection is taken apart: its angle goes with it.
+      const angle = this.canvas.getActiveObject()?.angle ?? 0;
+      this.withSelectionObjects(() => this.applyNumericGroup(objs, before, resolved, angle));
     }
   }
 
@@ -3014,9 +3128,8 @@ export class WorkspaceController implements WorkspaceApi {
     objs: FabricObject[],
     box: { left: number; top: number; width: number; height: number },
     patch: Partial<{ x: number; y: number; width: number; height: number; angle: number }>,
+    currentAngle: number,
   ): void {
-    const active = this.canvas.getActiveObject();
-    const currentAngle = active?.angle ?? 0;
     const dx = patch.x !== undefined ? patch.x - box.left : 0;
     const dy = patch.y !== undefined ? patch.y - box.top : 0;
     const fx = patch.width !== undefined && box.width > 0 ? patch.width / box.width : 1;
@@ -3027,15 +3140,8 @@ export class WorkspaceController implements WorkspaceApi {
       objs.forEach((o) => o.set({ left: (o.left ?? 0) + dx, top: (o.top ?? 0) + dy }));
     }
     if (fx !== 1 || fy !== 1) {
-      objs.forEach((o) => {
-        const r = o.getBoundingRect();
-        o.set({
-          left: box.left + dx + (r.left - box.left) * fx,
-          top: box.top + dy + (r.top - box.top) * fy,
-          scaleX: (o.scaleX ?? 1) * fx,
-          scaleY: (o.scaleY ?? 1) * fy,
-        });
-      });
+      const corner = { x: box.left + dx, y: box.top + dy };
+      scaleAbout(objs, corner, fx, fy);
     }
     if (deltaAngle !== 0) {
       const cx = box.left + dx + box.width / 2;
@@ -3103,20 +3209,18 @@ export class WorkspaceController implements WorkspaceApi {
 
     for (const o of objs) {
       const objLayerId = (o as FabricObject & { layerId?: string }).layerId ?? layer.id;
-      const zoom = this.canvas.getZoom();
 
       if (this.isText(o)) {
-        const family = String((o as Textbox).fontFamily ?? 'Inter');
-        if (!/inter/i.test(family)) substitutedFrom = family;
         const result = await textToScenePath(o as Textbox);
         if (!result) {
           failures += 1;
           continue;
         }
+        if (result.font.substituted) substitutedFrom = result.font.requested;
         const path = new FabricPath(result.pathData, {
           fill: 'transparent',
           stroke: layer.color,
-          strokeWidth: HAIRLINE_PX / zoom,
+          strokeWidth: 0,
           strokeUniform: true,
           objectCaching: false,
         });
@@ -3129,7 +3233,6 @@ export class WorkspaceController implements WorkspaceApi {
         continue;
       }
 
-      const bounds = o.getBoundingRect();
       const data = objectToPathData(o);
       if (!data) {
         failures += 1;
@@ -3138,14 +3241,14 @@ export class WorkspaceController implements WorkspaceApi {
       const path = new FabricPath(data, {
         fill: 'transparent',
         stroke: layer.color,
-        strokeWidth: HAIRLINE_PX / zoom,
+        strokeWidth: 0,
         strokeUniform: true,
         objectCaching: false,
       });
       this.assignLayerDeep(path, objLayerId);
       this.canvas.remove(o);
       this.canvas.add(path);
-      this.alignPathTo(path, bounds, 'topleft');
+      path.setCoords();
       converted.push(path);
     }
 
@@ -3889,13 +3992,15 @@ export class WorkspaceController implements WorkspaceApi {
       return;
     }
 
-    const bounds = image.getBoundingRect();
-    if (bounds.width <= 0 || bounds.height <= 0) return;
+    // Work in the image's own space so rotation, flips and cropping survive.
+    const cropW = image.width;
+    const cropH = image.height;
+    if (cropW <= 0 || cropH <= 0) return;
+    const inverse = util.invertTransform(image.calcTransformMatrix());
 
-    const maxSide = 2048;
-    const scale = Math.min(1, maxSide / Math.max(naturalW, naturalH));
-    const width = Math.max(1, Math.round(naturalW * scale));
-    const height = Math.max(1, Math.round(naturalH * scale));
+    const scale = Math.min(1, 2048 / Math.max(cropW, cropH));
+    const width = Math.max(1, Math.round(cropW * scale));
+    const height = Math.max(1, Math.round(cropH * scale));
 
     const canvas = document.createElement('canvas');
     canvas.width = width;
@@ -3903,15 +4008,24 @@ export class WorkspaceController implements WorkspaceApi {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    ctx.drawImage(element as CanvasImageSource, 0, 0, width, height);
+    ctx.drawImage(
+      element as CanvasImageSource,
+      image.cropX,
+      image.cropY,
+      cropW,
+      cropH,
+      0,
+      0,
+      width,
+      height,
+    );
     ctx.globalCompositeOperation = 'destination-in';
     ctx.beginPath();
-    const sx = width / bounds.width;
-    const sy = height / bounds.height;
     for (const contour of contours) {
       contour.points.forEach((point, index) => {
-        const x = (point.x - bounds.left) * sx;
-        const y = (point.y - bounds.top) * sy;
+        const local = new Point(point.x, point.y).transform(inverse);
+        const x = (local.x / cropW + 0.5) * width;
+        const y = (local.y / cropH + 0.5) * height;
         if (index === 0) ctx.moveTo(x, y);
         else ctx.lineTo(x, y);
       });
@@ -3924,12 +4038,6 @@ export class WorkspaceController implements WorkspaceApi {
     const masked = await FabricImage.fromURL(dataUrl);
     const layerId =
       (image as FabricObject & { layerId?: string }).layerId ?? this.activeLayer().id;
-    masked.set({
-      left: bounds.left,
-      top: bounds.top,
-      scaleX: bounds.width / width,
-      scaleY: bounds.height / height,
-    });
     (masked as FabricObject & { imageAdjust?: ImageAdjust }).imageAdjust = (
       image as FabricObject & { imageAdjust?: ImageAdjust }
     ).imageAdjust;
@@ -3937,12 +4045,23 @@ export class WorkspaceController implements WorkspaceApi {
     masked.setCoords();
 
     this.canvas.discardActiveObject();
+    masked.set({
+      scaleX: (image.scaleX * cropW) / width,
+      scaleY: (image.scaleY * cropH) / height,
+      angle: image.angle,
+      flipX: image.flipX,
+      flipY: image.flipY,
+      skewX: image.skewX,
+      skewY: image.skewY,
+    });
+    masked.setPositionByOrigin(image.getCenterPoint(), 'center', 'center');
+    masked.setCoords();
     this.canvas.remove(image);
     masks.forEach((mask) => this.canvas.remove(mask));
     this.canvas.add(masked);
     this.reselect([masked]);
     this.afterChange();
-    this.setStatus(image.angle ? 'Masked image (rotation reset)' : 'Masked image');
+    this.setStatus('Masked image');
   }
 
   addTabs(tabWidth: number, spacing: number): void {
@@ -3953,7 +4072,6 @@ export class WorkspaceController implements WorkspaceApi {
     }
 
     const layer = this.activeLayer();
-    const zoom = this.canvas.getZoom();
     const created: FabricObject[] = [];
 
     for (const obj of objs) {
@@ -3979,7 +4097,7 @@ export class WorkspaceController implements WorkspaceApi {
       const path = new FabricPath(pathData, {
         fill: 'transparent',
         stroke: layer.color,
-        strokeWidth: HAIRLINE_PX / zoom,
+        strokeWidth: 0,
         strokeUniform: true,
         objectCaching: false,
       });
@@ -4026,7 +4144,7 @@ export class WorkspaceController implements WorkspaceApi {
     ) {
       return;
     }
-    if (document.querySelector('.dialog-backdrop')) return;
+    if (editorCovered()) return;
     const data = e.clipboardData;
     if (!data) return;
 
@@ -4249,8 +4367,8 @@ export class WorkspaceController implements WorkspaceApi {
       return;
     }
 
-    // Dialogs and the home screen own the keyboard; don't fire canvas shortcuts.
-    if (document.querySelector('.dialog-backdrop') || document.querySelector('[data-home-screen]')) return;
+    // Dialogs, the home screen and the lock own the keyboard; don't fire canvas shortcuts.
+    if (editorCovered()) return;
 
     // Interactive transform tools own the keyboard until confirmed/cancelled.
     if (this.mirrorMode || this.rotate2Mode) {
@@ -4388,7 +4506,7 @@ export class WorkspaceController implements WorkspaceApi {
         case 'n':
           e.preventDefault();
           void requestDiscardConfirmation().then((ok) => {
-            if (ok) this.newDocument();
+            if (ok) void this.newDocument();
           });
           return;
         case 'i':
@@ -4424,6 +4542,9 @@ export class WorkspaceController implements WorkspaceApi {
       // Node mode deletes the selected nodes, never the whole path unless
       // nothing is selected (the old behaviour deleted the path by surprise).
       if (store.getState().tool === 'node' && this.deleteSelectedNodes()) return;
+      // A guide under the pointer goes before the selection: it is the closest
+      // thing to what the user is pointing at.
+      if (this.deleteGuideUnderPointer()) return;
       this.deleteSelection();
       return;
     }
