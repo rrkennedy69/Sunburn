@@ -3,6 +3,16 @@ import { planUploads } from './library';
 import { DriveClient, driveError, type DriveFetch } from './driveClient';
 
 describe('Drive client', () => {
+  it('tells which account is signed in', async () => {
+    const ok = new DriveClient('t', async () => ({
+      status: 200,
+      text: '{"user":{"emailAddress":"me@example.com"}}',
+    }));
+    await expect(ok.email()).resolves.toBe('me@example.com');
+    const silent = new DriveClient('t', async () => ({ status: 200, text: '{}' }));
+    await expect(silent.email()).rejects.toThrow('which account');
+  });
+
   it('lists the app-data folder, updates an existing file, and creates a new one there', async () => {
     const calls: { url: string; method: string; body?: string; auth?: string }[] = [];
     const request: DriveFetch = async (url, init) => {

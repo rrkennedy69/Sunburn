@@ -56,6 +56,19 @@ export class DriveClient {
     return files;
   }
 
+  /** Address of the signed-in Google account. */
+  async email(): Promise<string> {
+    const response = await this.request(
+      'https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)',
+      { method: 'GET', headers: { Authorization: `Bearer ${this.token}` } },
+    );
+    if (response.status < 200 || response.status >= 300) throw new Error(driveError(response.status));
+    const data = JSON.parse(response.text) as { user?: { emailAddress?: string } };
+    const email = data.user?.emailAddress;
+    if (!email) throw new Error('Google did not say which account this is.');
+    return email;
+  }
+
   async download(id: string): Promise<string> {
     const url = `${DRIVE_FILES}/${encodeURIComponent(id)}?alt=media`;
     const response = await this.request(url, {

@@ -8,6 +8,16 @@ The editor is [OpenBurn](https://github.com/SJLS27/openburn) 0.11.1 plus its unr
 
 The browser app is the one to use. An Electron shell is still in the repo.
 
+## Welcome screen
+
+In the browser, SunBurn opens with a welcome screen, the same as PrintCaddy's. The first time, sign in with Google, choose a picture and a name, and pick a 4-digit passcode. On devices that have it you can also turn on Face ID, Touch ID or Windows Hello. After that SunBurn asks for the passcode each time it is opened anew, and the same tap connects Google Drive. A reload does not lock it. **Use Without Signing In** skips it.
+
+- After five wrong tries you have to wait, a little longer each time.
+- **Forgot passcode?** lets you choose a new one after signing in to the same Google account.
+- **Settings → Welcome screen** changes the picture, name or passcode, turns Face ID on or off, locks SunBurn, or removes the passcode. The buttons that cover the editor are off while a job is running, so Stop stays in reach.
+
+The passcode keeps others out of the app on that device. It does not encrypt your projects. SunBurn stores only a salted hash of it, and Face ID data never leaves the device. The desktop app has no welcome screen, because Google does not accept sign-ins from it.
+
 ## Home
 
 SunBurn opens on a home screen instead of an empty editor. Projects you save are kept in this browser (IndexedDB) as a grid: a thumbnail of the artwork on the bed, the project name, and the last-modified date. From there you can open a project, start a new one, or open a `.obrn` file from disk.

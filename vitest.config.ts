@@ -25,8 +25,8 @@ const DOM_TESTS = [
   // SunBurn: file inputs, DOMParser imports and browser storage.
   'src/core/{dxf,fileApi,lightburnPick}.test.ts',
   'src/io/lightburnConfig/{apply,parse}.test.ts',
-  'src/state/homeNavigation.test.ts',
-  'src/sync/driveSession.test.ts',
+  'src/state/{homeNavigation,profile}.test.ts',
+  'src/sync/{driveSession,googleAuth}.test.ts',
   'src/gcode/job.test.ts',
   'src/gcode/burn.test.ts',
   'src/gcode/job.bench.test.ts',

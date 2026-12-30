@@ -6,6 +6,11 @@ Todas las novedades relevantes de OpenBurn. El formato sigue
 
 ## [Unreleased]
 
+### SunBurn: pantalla de bienvenida
+- Como en PrintCaddy: imagen, nombre, código de 4 cifras y Face ID / huella al
+  abrir SunBurn en el navegador; el toque que desbloquea conecta Google Drive.
+- Se gestiona en **Settings → Welcome screen** (cambiar, bloquear, quitar).
+
 ### SunBurn: sincronización con OpenBurn y revisión de errores
 Base actualizada de OpenBurn 0.11.0 a `main` en `d630b82` (0.11.1 y los cambios
 sin publicar que siguen). Errores corregidos en la revisión:

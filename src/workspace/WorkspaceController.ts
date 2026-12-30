@@ -30,6 +30,7 @@ import {
   type ToolId,
   type WorkspaceApi,
 } from '@/state/store';
+import { editorCovered } from '@/core/overlay';
 import { buildDocument, parseDocument, serializeDocument } from '@/core/serialize';
 import { HistoryBuffer } from './history';
 import {
@@ -4143,7 +4144,7 @@ export class WorkspaceController implements WorkspaceApi {
     ) {
       return;
     }
-    if (document.querySelector('.dialog-backdrop')) return;
+    if (editorCovered()) return;
     const data = e.clipboardData;
     if (!data) return;
 
@@ -4366,8 +4367,8 @@ export class WorkspaceController implements WorkspaceApi {
       return;
     }
 
-    // Dialogs and the home screen own the keyboard; don't fire canvas shortcuts.
-    if (document.querySelector('.dialog-backdrop') || document.querySelector('[data-home-screen]')) return;
+    // Dialogs, the home screen and the lock own the keyboard; don't fire canvas shortcuts.
+    if (editorCovered()) return;
 
     // Interactive transform tools own the keyboard until confirmed/cancelled.
     if (this.mirrorMode || this.rotate2Mode) {

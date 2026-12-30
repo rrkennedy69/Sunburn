@@ -17,6 +17,8 @@ interface Props {
   onImportLightBurn?: () => void;
   onOpenLocal: (project: StoredProject) => void;
   onOpenDrive: (project: StoredProject) => void;
+  /** Behind the welcome screen: Google is not asked until it is unlocked. */
+  locked?: boolean;
   loadLocal?: () => Promise<StoredProject[]>;
   loadDrive?: (token: string) => Promise<StoredProject[]>;
   requestToken?: (clientId: string, prompt: '' | 'none') => Promise<string>;
@@ -86,6 +88,7 @@ export function HomeScreen({
   onImportLightBurn,
   onOpenLocal,
   onOpenDrive,
+  locked = false,
   loadLocal = listStoredProjects,
   loadDrive = loadDriveProjects,
   requestToken = requestDriveToken,
@@ -123,6 +126,7 @@ export function HomeScreen({
   }, [loadLocal]);
 
   useEffect(() => {
+    if (locked) return;
     let cancelled = false;
     const show = async (token: string) => {
       setDriveStatus('loading');
@@ -165,7 +169,7 @@ export function HomeScreen({
     return () => {
       cancelled = true;
     };
-  }, [loadDrive, readClientId, readSession, requestToken]);
+  }, [loadDrive, locked, readClientId, readSession, requestToken]);
 
   const signIn = async () => {
     const id = clientId.trim();

@@ -313,6 +313,19 @@ Detalles técnicos y limitaciones: [FILE-FORMATS.md](FILE-FORMATS.md).
 - New, Open, Open Recent y soltar un proyecto piden **Guardar / Descartar /
   Cancelar** si el documento está sucio.
 
+### Pantalla de bienvenida (navegador)
+
+- La primera vez: **Sign in with Google**, una imagen, un nombre y un código de 4
+  cifras; si el dispositivo lo permite, también Face ID, Touch ID o Windows Hello.
+- Después pide el código cada vez que se abre SunBurn de nuevo (recargar no
+  bloquea) y conecta Google Drive con ese mismo toque.
+- Tras cinco intentos fallidos hay que esperar. **Forgot passcode?** permite elegir
+  otro código entrando con la misma cuenta de Google.
+- **Settings → Welcome screen**: cambiar imagen, nombre o código, Face ID,
+  **Lock now** y **Remove passcode**. No se puede bloquear con un trabajo en
+  marcha, para no tapar Stop.
+- El código impide el acceso a la app en ese dispositivo; no cifra los proyectos.
+
 ### Archivos recientes y bienvenida
 - Al abrir y guardar proyectos se recuerdan hasta 10 rutas. Están en
   *File → Open Recent* (con *Clear Recent Files*).

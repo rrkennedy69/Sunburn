@@ -242,6 +242,13 @@ src/App.tsx ── AutosaveScheduler (debounce 2 s / flush 30 s) ──► IPC '
   lista los proyectos del app-data folder. El sol de la barra superior
   (`openburn:home`) vuelve al inicio y reutiliza el diálogo Guardar /
   Descartar / Cancelar.
+- **Bienvenida**: `src/ui/welcome/WelcomeScreen.tsx` cubre la app en el navegador
+  (no en Electron: Google rechaza `file://`). `src/state/profile.ts` guarda en
+  `localStorage` el perfil con el código como hash PBKDF2 con sal, y en
+  `sessionStorage` si la pestaña está desbloqueada; Face ID es una passkey de
+  plataforma (WebAuthn) comprobada solo en el dispositivo. Mientras se ve,
+  `HomeScreen` recibe `locked` y no llama a Google, y `src/core/overlay.ts`
+  bloquea los atajos del editor.
 - **Ventana**: `electron/windowState.ts` valida los bounds guardados contra los
   monitores actuales (mínimo visible, monitor desaparecido, tamaño máximo) y los
   persiste con debounce en `resize`/`move` y al cerrar.
