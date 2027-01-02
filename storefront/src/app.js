@@ -1,6 +1,6 @@
 // Browser entry: routing, the owner login, and the settings panel behind it.
 import { makeLogin, checkLogin, findListings, listingsFromCsv, mergeListings, checkStore, allSections, textOn, SECTION_DEFAULTS } from './store.js';
-import { fontHref, themeStyle, siteClass, customCss, grid, findPage, renderSite, buildHtml } from './render.js';
+import { fontHref, themeStyle, siteClass, glassOf, customCss, grid, findPage, renderSite, buildHtml } from './render.js';
 import { PALETTES, TYPES, SCREENS, screen } from './panel.js';
 
 const $ = (q, el = document) => el.querySelector(q);
@@ -53,7 +53,7 @@ const bend = (el) => {
   const map = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><defs><linearGradient id="x"><stop stop-color="#000"/><stop offset="1" stop-color="#f00"/></linearGradient><linearGradient id="y" x2="0" y2="1"><stop stop-color="#000"/><stop offset="1" stop-color="#0f0"/></linearGradient></defs><rect width="100%" height="100%" fill="url(#x)"/><rect width="100%" height="100%" fill="url(#y)" style="mix-blend-mode:screen"/><rect x="${m}" y="${m}" width="${w - 2 * m}" height="${h - 2 * m}" rx="${Math.max(0, r - m)}" fill="#808080" style="filter:blur(${m / 2}px)"/></svg>`;
   let box = document.getElementById(`box-${id}`);
   if (!box) { box = document.createElement('div'); box.id = `box-${id}`; $('#lenses').append(box); }
-  box.innerHTML = `<svg width="0" height="0"><filter id="${id}" x="0" y="0" width="${w}" height="${h}" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB"><feImage href="data:image/svg+xml,${encodeURIComponent(map)}" width="${w}" height="${h}" preserveAspectRatio="none" result="map"/><feGaussianBlur in="SourceGraphic" stdDeviation="3" result="soft"/><feDisplacementMap in="soft" in2="map" scale="-90" xChannelSelector="R" yChannelSelector="G"/></filter></svg>`;
+  box.innerHTML = `<svg width="0" height="0"><filter id="${id}" x="0" y="0" width="${w}" height="${h}" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB"><feImage href="data:image/svg+xml,${encodeURIComponent(map)}" width="${w}" height="${h}" preserveAspectRatio="none" result="map"/><feGaussianBlur in="SourceGraphic" stdDeviation="${(glassOf(store) * 5.2).toFixed(2)}" result="soft"/><feDisplacementMap in="soft" in2="map" scale="-90" xChannelSelector="R" yChannelSelector="G"/></filter></svg>`;
   el.style.backdropFilter = `url(#${id}) saturate(1.7)`;
 };
 const lensSizes = new ResizeObserver((list) => list.forEach((x) => bend(x.target)));

@@ -22,10 +22,21 @@ export const fontHref = (store) =>
 const within = (v, low, high, fallback) => Math.min(high, Math.max(low, Number(v) || fallback));
 export const RATIOS = { '1 / 1': 'Square', '4 / 5': 'Portrait', '3 / 4': 'Tall', '4 / 3': 'Landscape', '3 / 2': 'Wide' };
 
+/** 0.02 is almost invisible glass, 0.95 almost solid. */
+export const glassOf = (store) => within(store.theme.glass, 0.02, 0.95, 0.58);
+const glassStyle = (g) => {
+  const pct = (v) => `${Math.round(Math.min(96, Math.max(0, v * 100)))}%`;
+  // Tint, blur and the larger panels all thin out together.
+  return [`--frost-a:${pct(g + 0.05 * Math.min(1, g * 2))}`, `--frost-b:${pct(g - 0.08 * Math.min(1, g * 2))}`, `--blur:${(g * 28).toFixed(1)}px`,
+    `--panel:${pct(g * 1.52)}`, `--clear:${pct(g * 1.34)}`, `--glow:${pct(g * 0.38)}`];
+};
+/** Below this the tint no longer carries dark text over a dark picture, so text changes color. */
+const CLEAR = 0.4;
+
 /** Classes on the site's root for choices that change structure. */
 export const siteClass = (store) => {
   const { header, card } = store.theme;
-  return `h-${['bar', 'still'].includes(header) ? header : 'float'} c-${['panel', 'bare'].includes(card) ? card : 'auto'}`;
+  return `h-${['bar', 'still'].includes(header) ? header : 'float'} c-${['panel', 'bare'].includes(card) ? card : 'auto'}${glassOf(store) < CLEAR ? ' g-clear' : ''}`;
 };
 /** The owner's CSS, nested so that it reaches the website and not the settings panel. */
 export const customCss = (store) => (store.theme.css ? `#site{${String(store.theme.css).replace(/<\//g, '<\\/')}}` : '');
@@ -40,7 +51,7 @@ export const themeStyle = (store) => {
     `--accent:${accent}`,
     `--on-accent:${textOn(accent)}`,
     `--r:${Math.min(48, Math.max(0, Number(t.radius) || 0))}px`,
-    `--frost:${Math.min(95, Math.max(45, (Number(t.glass) || 0.58) * 100))}%`,
+    ...glassStyle(glassOf(store)),
     `--dim:${Math.min(0.85, Math.max(0, Number(t.dim) || 0))}`,
     `--wall-ink:${t.wallText === 'dark' ? '#1d1d1f' : '#ffffff'}`,
     `--wall-shade:${t.wallText === 'dark' ? '#ffffff' : '#000000'}`,
@@ -169,7 +180,7 @@ const sections = (store, list) => list.filter((s) => s.on && SECTION[s.type]).ma
   if (back) style.push(`--own-ink:${s.bgText === 'dark' ? '#1d1d1f' : '#ffffff'}`, `--shade:${s.bgText === 'dark' ? '#ffffff' : '#000000'}`, `--shade-by:${Math.min(0.85, Math.max(0, Number(s.bgDim) || 0))}`);
   if (Number(s.cols)) style.push(`--cols:${within(s.cols, 1, 6, 3)}`);
   const cls = ['sec', s.type, `t-${tone}`, s.align && `al-${pick(s.align, ['left', 'center'], 'left')}`, s.space && `sp-${pick(s.space, ['none', 'tight', 'roomy'], 'tight')}`, s.full && 'full'].filter(Boolean).join(' ');
-  return `<section id="${esc(s.id)}" class="${cls}"${style.length ? ` style="${style.join(';')}"` : ''}>${back ? `<div class="back"><img src="${esc(back)}" alt=""></div>` : ''}${body}</section>`;
+  return `<section id="${esc(s.id)}" class="${cls}"${style.length ? ` style="${style.join(';')}"` : ''}>${back ? `<div class="backdrop"><img src="${esc(back)}" alt=""></div>` : ''}${body}</section>`;
 }).join('');
 
 const shopPage = (store, category, filters) => {

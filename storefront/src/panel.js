@@ -138,7 +138,7 @@ export const screen = (name, c) => {
     type: () => `${field('theme.font', 'Main font', 'select', fonts)}${field('theme.headingFont', 'Heading font', 'select', [['', 'Same as main font'], ...fonts])}
       ${field('theme.headings', 'Heading size', 'range', [0.7, 1.4, 0.05])}${field('theme.weight', 'Heading weight', 'select', [[400, 'Regular'], [500, 'Medium'], [600, 'Semibold'], [700, 'Bold']])}${field('theme.textSize', 'Text size', 'range', [14, 22, 1])}`,
 
-    layout: () => `${field('theme.header', 'Menu bar', 'select', [['float', 'Floating glass'], ['bar', 'Full-width glass'], ['still', 'Floating, scrolls away']])}${field('theme.glass', 'Glass: clear to frosted', 'range', [0.45, 0.95, 0.01])}
+    layout: () => `${field('theme.header', 'Menu bar', 'select', [['float', 'Floating glass'], ['bar', 'Full-width glass'], ['still', 'Floating, scrolls away']])}${field('theme.glass', 'Glass: clear to frosted', 'range', [0.02, 0.95, 0.01])}
       ${field('theme.width', 'Page width', 'range', [800, 1800, 20])}${field('theme.space', 'Space between sections', 'range', [0.3, 2, 0.05])}${field('theme.radius', 'Corner roundness', 'range', [0, 48, 1])}${field('theme.buttons', 'Button shape', 'select', [['pill', 'Rounded'], ['square', 'Square']])}
       ${field('theme.columns', 'Listings per row', 'select', [2, 3, 4, 5].map((n) => [n, n]))}${field('theme.card', 'Listing cards', 'select', [['auto', 'Automatic'], ['panel', 'On a panel'], ['bare', 'No panel']])}`,
 

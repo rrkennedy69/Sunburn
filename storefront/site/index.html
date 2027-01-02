@@ -19,7 +19,7 @@ button,input,select,textarea{font:inherit}
 #site .wrap{width:min(var(--w),100% - 40px);margin-inline:auto}
 #site .narrow{max-width:780px}
 #site .center{text-align:center}
-#site .glass{background:linear-gradient(160deg,color-mix(in srgb,var(--bg) calc(var(--frost) + 5%),transparent),color-mix(in srgb,var(--bg) calc(var(--frost) - 8%),transparent));color:var(--ink);-webkit-backdrop-filter:blur(16px) saturate(1.8);backdrop-filter:blur(16px) saturate(1.8);box-shadow:inset 1.5px 1.5px 1px -.5px #ffffffd9,inset -1px -1px 1px -.5px #ffffff8c,inset 0 0 10px #ffffff38,0 0 0 .5px #0000001f,0 8px 28px #0000001f}
+#site .glass{background:linear-gradient(160deg,color-mix(in srgb,var(--bg) var(--frost-a),transparent),color-mix(in srgb,var(--bg) var(--frost-b),transparent));color:var(--ink);-webkit-backdrop-filter:blur(var(--blur)) saturate(1.6);backdrop-filter:blur(var(--blur)) saturate(1.6);box-shadow:inset 1.5px 1.5px 1px -.5px #ffffffd9,inset -1px -1px 1px -.5px #ffffff8c,inset 0 0 10px color-mix(in srgb,#fff var(--glow),transparent),0 0 0 .5px #0000001f,0 8px 28px #0000001f}
 #site header{position:sticky;top:0;z-index:5;height:72px;margin-bottom:-72px;padding:12px 12px 0;pointer-events:none}
 #site header .bar{pointer-events:auto;display:flex;align-items:center;gap:8px 24px;height:54px;width:min(1000px,100%);margin:auto;padding:0 12px 0 24px;border-radius:99px}
 #site .brand{font-weight:600;letter-spacing:-.01em;margin-right:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -158,10 +158,10 @@ button,input,select,textarea{font:inherit}
 #site .sec.full{display:flex;flex-direction:column;justify-content:center;min-height:100vh;min-height:100svh}
 #site .t-custom{--link:var(--own-ink);--soft:color-mix(in srgb,var(--own-ink) 9%,var(--own-bg));background:var(--own-bg);color:var(--own-ink)}
 #site .t-pic{--link:var(--own-ink);position:relative;isolation:isolate;color:var(--own-ink)}
-#site .back{position:absolute;inset:0;z-index:-1;overflow:hidden}
-#site .back img{width:100%;height:100%;object-fit:cover}
-#site .back::after{content:"";position:absolute;inset:0;background:var(--shade);opacity:var(--shade-by)}
-#site .t-pic .btn.clear{background:color-mix(in srgb,var(--bg) 78%,transparent);color:var(--ink)}
+#site .backdrop{position:absolute;inset:0;z-index:-1;overflow:hidden}
+#site .backdrop img{width:100%;height:100%;object-fit:cover}
+#site .backdrop::after{content:"";position:absolute;inset:0;background:var(--shade);opacity:var(--shade-by)}
+#site .t-pic .btn.clear{background:color-mix(in srgb,var(--bg) var(--clear),transparent);color:var(--ink)}
 #site .t-pic .lede{opacity:1}
 #site :is(.t-dark,.t-custom,.t-accent) blockquote{color:inherit}
 #site.h-bar header{padding:0;height:60px;margin-bottom:-60px}
@@ -182,14 +182,25 @@ button,input,select,textarea{font:inherit}
 #site .wall~main .stage~.pic,#site .wall~main .tile .pic{background:none}
 #site .wall~main :is(.chip,.btn.off){color:var(--ink)}
 #site .wall~main .chip[aria-current]{color:var(--bg)}
-#site .wall~main .btn.clear{background:color-mix(in srgb,var(--bg) 78%,transparent);color:var(--ink)}
-#site .wall~main .card{padding:10px 10px 16px;border-radius:calc(var(--r) + 10px);background:color-mix(in srgb,var(--bg) 88%,transparent);color:var(--ink);box-shadow:inset 1.5px 1.5px 1px -.5px #ffffffd9,inset -1px -1px 1px -.5px #ffffff8c,0 8px 28px #0000002e}
+#site .wall~main .btn.clear{background:color-mix(in srgb,var(--bg) var(--clear),transparent);color:var(--ink)}
+#site .wall~main .card{padding:10px 10px 16px;border-radius:calc(var(--r) + 10px);background:color-mix(in srgb,var(--bg) var(--panel),transparent);color:var(--ink);box-shadow:inset 1.5px 1.5px 1px -.5px #ffffffd9,inset -1px -1px 1px -.5px #ffffff8c,0 8px 28px #0000002e}
 #site .wall~main .card :is(.name,.price){margin-inline:8px}
-#site .wall~main .info{padding:26px;border-radius:var(--r);background:color-mix(in srgb,var(--bg) 90%,transparent);color:var(--ink);box-shadow:inset 1.5px 1.5px 1px -.5px #ffffffd9,0 8px 28px #0000002e}
+#site .wall~main .info{padding:26px;border-radius:var(--r);background:color-mix(in srgb,var(--bg) var(--panel),transparent);color:var(--ink);box-shadow:inset 1.5px 1.5px 1px -.5px #ffffffd9,0 8px 28px #0000002e}
 #site .wall~footer{background:color-mix(in srgb,var(--soft) 92%,transparent)}
 #site.c-bare .wall~main .card{padding:0;border-radius:0;background:none;color:inherit;box-shadow:none}
 #site.c-bare .wall~main .card :is(.name,.price){margin-inline:0}
 #site .wall~main .t-soft blockquote{background:color-mix(in srgb,var(--bg) 90%,transparent)}
+/* Clear glass: text takes the picture's text color, with a soft halo for whatever passes behind. */
+#site.g-clear .glass{text-shadow:0 0 5px var(--bg),0 0 12px var(--bg)}
+#site.g-clear .wall~header .glass,#site.g-clear .wall~main :is(.filters,.card,.info,.buybar){color:var(--wall-ink);text-shadow:0 0 3px var(--wall-shade),0 0 10px var(--wall-shade)}
+#site.g-clear .wall~main .btn.clear{color:var(--wall-ink);text-shadow:0 0 6px var(--wall-shade)}
+#site.g-clear .wall~main .t-pic .btn.clear{color:var(--own-ink)}
+#site.g-clear .filters :is(input,select){color:inherit}
+#site.g-clear .filters input::placeholder{color:inherit;opacity:.85}
+#site.g-clear .wall~main .chip:not([aria-current]){color:var(--wall-ink);background:color-mix(in srgb,var(--bg) var(--clear),transparent);box-shadow:inset 1px 1px 1px -.5px #ffffffb3,inset -1px -1px 1px -.5px #ffffff73}
+#site.g-clear .wall~main :is(.card,.info) .price{opacity:1}
+#site.g-clear .wall~main :is(.btn:not(.clear),.badge,.tag){text-shadow:none}
+#site.g-clear .wall~main .badge{color:var(--ink);text-shadow:0 0 5px var(--bg)}
 .editing #site [data-edit]{cursor:text;border-radius:8px}
 .editing #site [data-edit]:hover{outline:2px dashed color-mix(in srgb,currentColor 60%,transparent);outline-offset:6px}
 .editing #site [data-edit]:focus{outline:3px solid #0a84ff;outline-offset:6px}
@@ -263,7 +274,7 @@ button,input,select,textarea{font:inherit}
 @media(prefers-reduced-motion:reduce){#site *{transition:none!important}}
 @media(prefers-reduced-transparency:reduce){#site .glass,#site .btn.clear{background:var(--bg);-webkit-backdrop-filter:none;backdrop-filter:none}#editor :is(aside,dialog){background:#fff}}
 </style><style id="custom"></style></head><body>
-<div id="site" class="h-float c-auto" style="--bg:#ffffff;--soft:#f4f4f6;--ink:#1d1d1f;--accent:#0a5cff;--on-accent:#ffffff;--r:26px;--frost:57.99999999999999%;--dim:0.4;--wall-ink:#ffffff;--wall-shade:#000000;--btn:999px;--cols:3;--size:1;--w:1240px;--space:1;--weight:600;--text:17px;--ratio:1 / 1;--hfont:-apple-system, BlinkMacSystemFont, &#39;Inter&#39;, &#39;Segoe UI&#39;, sans-serif;--font:-apple-system, BlinkMacSystemFont, &#39;Inter&#39;, &#39;Segoe UI&#39;, sans-serif"><div class="wall"><img alt=""></div><p class="sample">These are sample listings. Log in to import yours.</p>
+<div id="site" class="h-float c-auto" style="--bg:#ffffff;--soft:#f4f4f6;--ink:#1d1d1f;--accent:#0a5cff;--on-accent:#ffffff;--r:26px;--frost-a:63%;--frost-b:50%;--blur:16.2px;--panel:88%;--clear:78%;--glow:22%;--dim:0.4;--wall-ink:#ffffff;--wall-shade:#000000;--btn:999px;--cols:3;--size:1;--w:1240px;--space:1;--weight:600;--text:17px;--ratio:1 / 1;--hfont:-apple-system, BlinkMacSystemFont, &#39;Inter&#39;, &#39;Segoe UI&#39;, sans-serif;--font:-apple-system, BlinkMacSystemFont, &#39;Inter&#39;, &#39;Segoe UI&#39;, sans-serif"><div class="wall"><img alt=""></div><p class="sample">These are sample listings. Log in to import yours.</p>
     <header><div class="bar glass lens"><a class="brand" href="#home">Close Quarter Printing</a><nav aria-label="Main"><a class="" href="#shop">Shop</a></nav></div></header>
     <main><section id="hero" class="sec hero t-soft"><div class="wrap center"><h1 data-edit="title">Close Quarter Printing</h1><div class="lede" data-edit="text"><p>See the full collection, then check out on Etsy.</p></div>
       <p class="cta"><a class="btn" href="#shop">Shop the collection</a><a class="btn clear" href="https://www.etsy.com/shop/CloseQuarterPrinting" target="_blank" rel="noopener">Visit us on Etsy</a></p></div>
@@ -528,10 +539,21 @@ const fontHref = (store) =>
 const within = (v, low, high, fallback) => Math.min(high, Math.max(low, Number(v) || fallback));
 const RATIOS = { '1 / 1': 'Square', '4 / 5': 'Portrait', '3 / 4': 'Tall', '4 / 3': 'Landscape', '3 / 2': 'Wide' };
 
+/** 0.02 is almost invisible glass, 0.95 almost solid. */
+const glassOf = (store) => within(store.theme.glass, 0.02, 0.95, 0.58);
+const glassStyle = (g) => {
+  const pct = (v) => `${Math.round(Math.min(96, Math.max(0, v * 100)))}%`;
+  // Tint, blur and the larger panels all thin out together.
+  return [`--frost-a:${pct(g + 0.05 * Math.min(1, g * 2))}`, `--frost-b:${pct(g - 0.08 * Math.min(1, g * 2))}`, `--blur:${(g * 28).toFixed(1)}px`,
+    `--panel:${pct(g * 1.52)}`, `--clear:${pct(g * 1.34)}`, `--glow:${pct(g * 0.38)}`];
+};
+/** Below this the tint no longer carries dark text over a dark picture, so text changes color. */
+const CLEAR = 0.4;
+
 /** Classes on the site's root for choices that change structure. */
 const siteClass = (store) => {
   const { header, card } = store.theme;
-  return `h-${['bar', 'still'].includes(header) ? header : 'float'} c-${['panel', 'bare'].includes(card) ? card : 'auto'}`;
+  return `h-${['bar', 'still'].includes(header) ? header : 'float'} c-${['panel', 'bare'].includes(card) ? card : 'auto'}${glassOf(store) < CLEAR ? ' g-clear' : ''}`;
 };
 /** The owner's CSS, nested so that it reaches the website and not the settings panel. */
 const customCss = (store) => (store.theme.css ? `#site{${String(store.theme.css).replace(/<\//g, '<\\/')}}` : '');
@@ -546,7 +568,7 @@ const themeStyle = (store) => {
     `--accent:${accent}`,
     `--on-accent:${textOn(accent)}`,
     `--r:${Math.min(48, Math.max(0, Number(t.radius) || 0))}px`,
-    `--frost:${Math.min(95, Math.max(45, (Number(t.glass) || 0.58) * 100))}%`,
+    ...glassStyle(glassOf(store)),
     `--dim:${Math.min(0.85, Math.max(0, Number(t.dim) || 0))}`,
     `--wall-ink:${t.wallText === 'dark' ? '#1d1d1f' : '#ffffff'}`,
     `--wall-shade:${t.wallText === 'dark' ? '#ffffff' : '#000000'}`,
@@ -675,7 +697,7 @@ const sections = (store, list) => list.filter((s) => s.on && SECTION[s.type]).ma
   if (back) style.push(`--own-ink:${s.bgText === 'dark' ? '#1d1d1f' : '#ffffff'}`, `--shade:${s.bgText === 'dark' ? '#ffffff' : '#000000'}`, `--shade-by:${Math.min(0.85, Math.max(0, Number(s.bgDim) || 0))}`);
   if (Number(s.cols)) style.push(`--cols:${within(s.cols, 1, 6, 3)}`);
   const cls = ['sec', s.type, `t-${tone}`, s.align && `al-${pick(s.align, ['left', 'center'], 'left')}`, s.space && `sp-${pick(s.space, ['none', 'tight', 'roomy'], 'tight')}`, s.full && 'full'].filter(Boolean).join(' ');
-  return `<section id="${esc(s.id)}" class="${cls}"${style.length ? ` style="${style.join(';')}"` : ''}>${back ? `<div class="back"><img src="${esc(back)}" alt=""></div>` : ''}${body}</section>`;
+  return `<section id="${esc(s.id)}" class="${cls}"${style.length ? ` style="${style.join(';')}"` : ''}>${back ? `<div class="backdrop"><img src="${esc(back)}" alt=""></div>` : ''}${body}</section>`;
 }).join('');
 
 const shopPage = (store, category, filters) => {
@@ -902,7 +924,7 @@ const screen = (name, c) => {
     type: () => `${field('theme.font', 'Main font', 'select', fonts)}${field('theme.headingFont', 'Heading font', 'select', [['', 'Same as main font'], ...fonts])}
       ${field('theme.headings', 'Heading size', 'range', [0.7, 1.4, 0.05])}${field('theme.weight', 'Heading weight', 'select', [[400, 'Regular'], [500, 'Medium'], [600, 'Semibold'], [700, 'Bold']])}${field('theme.textSize', 'Text size', 'range', [14, 22, 1])}`,
 
-    layout: () => `${field('theme.header', 'Menu bar', 'select', [['float', 'Floating glass'], ['bar', 'Full-width glass'], ['still', 'Floating, scrolls away']])}${field('theme.glass', 'Glass: clear to frosted', 'range', [0.45, 0.95, 0.01])}
+    layout: () => `${field('theme.header', 'Menu bar', 'select', [['float', 'Floating glass'], ['bar', 'Full-width glass'], ['still', 'Floating, scrolls away']])}${field('theme.glass', 'Glass: clear to frosted', 'range', [0.02, 0.95, 0.01])}
       ${field('theme.width', 'Page width', 'range', [800, 1800, 20])}${field('theme.space', 'Space between sections', 'range', [0.3, 2, 0.05])}${field('theme.radius', 'Corner roundness', 'range', [0, 48, 1])}${field('theme.buttons', 'Button shape', 'select', [['pill', 'Rounded'], ['square', 'Square']])}
       ${field('theme.columns', 'Listings per row', 'select', [2, 3, 4, 5].map((n) => [n, n]))}${field('theme.card', 'Listing cards', 'select', [['auto', 'Automatic'], ['panel', 'On a panel'], ['bare', 'No panel']])}`,
 
@@ -984,7 +1006,7 @@ const bend = (el) => {
   const map = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><defs><linearGradient id="x"><stop stop-color="#000"/><stop offset="1" stop-color="#f00"/></linearGradient><linearGradient id="y" x2="0" y2="1"><stop stop-color="#000"/><stop offset="1" stop-color="#0f0"/></linearGradient></defs><rect width="100%" height="100%" fill="url(#x)"/><rect width="100%" height="100%" fill="url(#y)" style="mix-blend-mode:screen"/><rect x="${m}" y="${m}" width="${w - 2 * m}" height="${h - 2 * m}" rx="${Math.max(0, r - m)}" fill="#808080" style="filter:blur(${m / 2}px)"/></svg>`;
   let box = document.getElementById(`box-${id}`);
   if (!box) { box = document.createElement('div'); box.id = `box-${id}`; $('#lenses').append(box); }
-  box.innerHTML = `<svg width="0" height="0"><filter id="${id}" x="0" y="0" width="${w}" height="${h}" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB"><feImage href="data:image/svg+xml,${encodeURIComponent(map)}" width="${w}" height="${h}" preserveAspectRatio="none" result="map"/><feGaussianBlur in="SourceGraphic" stdDeviation="3" result="soft"/><feDisplacementMap in="soft" in2="map" scale="-90" xChannelSelector="R" yChannelSelector="G"/></filter></svg>`;
+  box.innerHTML = `<svg width="0" height="0"><filter id="${id}" x="0" y="0" width="${w}" height="${h}" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB"><feImage href="data:image/svg+xml,${encodeURIComponent(map)}" width="${w}" height="${h}" preserveAspectRatio="none" result="map"/><feGaussianBlur in="SourceGraphic" stdDeviation="${(glassOf(store) * 5.2).toFixed(2)}" result="soft"/><feDisplacementMap in="soft" in2="map" scale="-90" xChannelSelector="R" yChannelSelector="G"/></filter></svg>`;
   el.style.backdropFilter = `url(#${id}) saturate(1.7)`;
 };
 const lensSizes = new ResizeObserver((list) => list.forEach((x) => bend(x.target)));

@@ -10,7 +10,7 @@ button,input,select,textarea{font:inherit}
 #site .wrap{width:min(var(--w),100% - 40px);margin-inline:auto}
 #site .narrow{max-width:780px}
 #site .center{text-align:center}
-#site .glass{background:linear-gradient(160deg,color-mix(in srgb,var(--bg) calc(var(--frost) + 5%),transparent),color-mix(in srgb,var(--bg) calc(var(--frost) - 8%),transparent));color:var(--ink);-webkit-backdrop-filter:blur(16px) saturate(1.8);backdrop-filter:blur(16px) saturate(1.8);box-shadow:inset 1.5px 1.5px 1px -.5px #ffffffd9,inset -1px -1px 1px -.5px #ffffff8c,inset 0 0 10px #ffffff38,0 0 0 .5px #0000001f,0 8px 28px #0000001f}
+#site .glass{background:linear-gradient(160deg,color-mix(in srgb,var(--bg) var(--frost-a),transparent),color-mix(in srgb,var(--bg) var(--frost-b),transparent));color:var(--ink);-webkit-backdrop-filter:blur(var(--blur)) saturate(1.6);backdrop-filter:blur(var(--blur)) saturate(1.6);box-shadow:inset 1.5px 1.5px 1px -.5px #ffffffd9,inset -1px -1px 1px -.5px #ffffff8c,inset 0 0 10px color-mix(in srgb,#fff var(--glow),transparent),0 0 0 .5px #0000001f,0 8px 28px #0000001f}
 #site header{position:sticky;top:0;z-index:5;height:72px;margin-bottom:-72px;padding:12px 12px 0;pointer-events:none}
 #site header .bar{pointer-events:auto;display:flex;align-items:center;gap:8px 24px;height:54px;width:min(1000px,100%);margin:auto;padding:0 12px 0 24px;border-radius:99px}
 #site .brand{font-weight:600;letter-spacing:-.01em;margin-right:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -149,10 +149,10 @@ button,input,select,textarea{font:inherit}
 #site .sec.full{display:flex;flex-direction:column;justify-content:center;min-height:100vh;min-height:100svh}
 #site .t-custom{--link:var(--own-ink);--soft:color-mix(in srgb,var(--own-ink) 9%,var(--own-bg));background:var(--own-bg);color:var(--own-ink)}
 #site .t-pic{--link:var(--own-ink);position:relative;isolation:isolate;color:var(--own-ink)}
-#site .back{position:absolute;inset:0;z-index:-1;overflow:hidden}
-#site .back img{width:100%;height:100%;object-fit:cover}
-#site .back::after{content:"";position:absolute;inset:0;background:var(--shade);opacity:var(--shade-by)}
-#site .t-pic .btn.clear{background:color-mix(in srgb,var(--bg) 78%,transparent);color:var(--ink)}
+#site .backdrop{position:absolute;inset:0;z-index:-1;overflow:hidden}
+#site .backdrop img{width:100%;height:100%;object-fit:cover}
+#site .backdrop::after{content:"";position:absolute;inset:0;background:var(--shade);opacity:var(--shade-by)}
+#site .t-pic .btn.clear{background:color-mix(in srgb,var(--bg) var(--clear),transparent);color:var(--ink)}
 #site .t-pic .lede{opacity:1}
 #site :is(.t-dark,.t-custom,.t-accent) blockquote{color:inherit}
 #site.h-bar header{padding:0;height:60px;margin-bottom:-60px}
@@ -173,14 +173,25 @@ button,input,select,textarea{font:inherit}
 #site .wall~main .stage~.pic,#site .wall~main .tile .pic{background:none}
 #site .wall~main :is(.chip,.btn.off){color:var(--ink)}
 #site .wall~main .chip[aria-current]{color:var(--bg)}
-#site .wall~main .btn.clear{background:color-mix(in srgb,var(--bg) 78%,transparent);color:var(--ink)}
-#site .wall~main .card{padding:10px 10px 16px;border-radius:calc(var(--r) + 10px);background:color-mix(in srgb,var(--bg) 88%,transparent);color:var(--ink);box-shadow:inset 1.5px 1.5px 1px -.5px #ffffffd9,inset -1px -1px 1px -.5px #ffffff8c,0 8px 28px #0000002e}
+#site .wall~main .btn.clear{background:color-mix(in srgb,var(--bg) var(--clear),transparent);color:var(--ink)}
+#site .wall~main .card{padding:10px 10px 16px;border-radius:calc(var(--r) + 10px);background:color-mix(in srgb,var(--bg) var(--panel),transparent);color:var(--ink);box-shadow:inset 1.5px 1.5px 1px -.5px #ffffffd9,inset -1px -1px 1px -.5px #ffffff8c,0 8px 28px #0000002e}
 #site .wall~main .card :is(.name,.price){margin-inline:8px}
-#site .wall~main .info{padding:26px;border-radius:var(--r);background:color-mix(in srgb,var(--bg) 90%,transparent);color:var(--ink);box-shadow:inset 1.5px 1.5px 1px -.5px #ffffffd9,0 8px 28px #0000002e}
+#site .wall~main .info{padding:26px;border-radius:var(--r);background:color-mix(in srgb,var(--bg) var(--panel),transparent);color:var(--ink);box-shadow:inset 1.5px 1.5px 1px -.5px #ffffffd9,0 8px 28px #0000002e}
 #site .wall~footer{background:color-mix(in srgb,var(--soft) 92%,transparent)}
 #site.c-bare .wall~main .card{padding:0;border-radius:0;background:none;color:inherit;box-shadow:none}
 #site.c-bare .wall~main .card :is(.name,.price){margin-inline:0}
 #site .wall~main .t-soft blockquote{background:color-mix(in srgb,var(--bg) 90%,transparent)}
+/* Clear glass: text takes the picture's text color, with a soft halo for whatever passes behind. */
+#site.g-clear .glass{text-shadow:0 0 5px var(--bg),0 0 12px var(--bg)}
+#site.g-clear .wall~header .glass,#site.g-clear .wall~main :is(.filters,.card,.info,.buybar){color:var(--wall-ink);text-shadow:0 0 3px var(--wall-shade),0 0 10px var(--wall-shade)}
+#site.g-clear .wall~main .btn.clear{color:var(--wall-ink);text-shadow:0 0 6px var(--wall-shade)}
+#site.g-clear .wall~main .t-pic .btn.clear{color:var(--own-ink)}
+#site.g-clear .filters :is(input,select){color:inherit}
+#site.g-clear .filters input::placeholder{color:inherit;opacity:.85}
+#site.g-clear .wall~main .chip:not([aria-current]){color:var(--wall-ink);background:color-mix(in srgb,var(--bg) var(--clear),transparent);box-shadow:inset 1px 1px 1px -.5px #ffffffb3,inset -1px -1px 1px -.5px #ffffff73}
+#site.g-clear .wall~main :is(.card,.info) .price{opacity:1}
+#site.g-clear .wall~main :is(.btn:not(.clear),.badge,.tag){text-shadow:none}
+#site.g-clear .wall~main .badge{color:var(--ink);text-shadow:0 0 5px var(--bg)}
 .editing #site [data-edit]{cursor:text;border-radius:8px}
 .editing #site [data-edit]:hover{outline:2px dashed color-mix(in srgb,currentColor 60%,transparent);outline-offset:6px}
 .editing #site [data-edit]:focus{outline:3px solid #0a84ff;outline-offset:6px}

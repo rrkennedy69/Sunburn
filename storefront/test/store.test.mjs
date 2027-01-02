@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { parseCsv, listingsFromCsv, mergeListings, findListings, checkout, money, textOn, decode, makeLogin, checkLogin, checkStore, videoOf, anyLink } from '../src/store.js';
-import { renderSite, themeStyle, buildHtml, customCss } from '../src/render.js';
+import { renderSite, themeStyle, buildHtml, customCss, siteClass } from '../src/render.js';
 import { build } from '../build.mjs';
 import { fetchListings } from '../sync-etsy.mjs';
 
@@ -117,6 +117,17 @@ test('shop options change what visitors see', () => {
   const html = renderSite(s, 'shop');
   assert.ok(!html.includes('$38.00') && !html.includes('Ember') && !html.includes('shop-search'));
   assert.ok(html.includes('>New</b>'));
+});
+
+test('the glass setting runs from almost transparent to almost solid', () => {
+  const at = (glass) => { const s = base(); s.theme.glass = glass; return [themeStyle(s), siteClass(s)]; };
+  const num = (css, k) => Number(new RegExp(`--${k}:([\\d.]+)`).exec(css)[1]);
+  const [clear, clearClass] = at(0.02), [solid, solidClass] = at(0.95);
+  for (const k of ['frost-a', 'frost-b', 'panel', 'clear', 'blur']) {
+    assert.ok(num(clear, k) <= 3, k);
+    assert.ok(num(solid, k) > 25, k);
+  }
+  assert.ok(clearClass.includes('g-clear') && !solidClass.includes('g-clear'));
 });
 
 test('button text contrasts with the accent', () => {
