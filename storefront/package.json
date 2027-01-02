@@ -1,0 +1,11 @@
+{
+  "name": "close-quarter-storefront",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "sync": "node sync-etsy.mjs && node build.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "engines": { "node": ">=20" }
+}

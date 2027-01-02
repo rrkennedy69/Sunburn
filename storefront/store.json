@@ -1,0 +1,202 @@
+{
+  "updated": 0,
+  "published": false,
+  "shop": {
+    "name": "Close Quarter Printing",
+    "logo": "",
+    "description": "Shop the Close Quarter Printing collection, with checkout on Etsy.",
+    "announcement": "",
+    "etsyUrl": "https://www.etsy.com/shop/CloseQuarterPrinting",
+    "buyLabel": "Buy on Etsy",
+    "email": "",
+    "instagram": "",
+    "facebook": "",
+    "tiktok": "",
+    "footer": ""
+  },
+  "theme": {
+    "background": "#ffffff",
+    "surface": "#f4f4f6",
+    "text": "#1d1d1f",
+    "accent": "#0a5cff",
+    "font": "apple",
+    "headings": 1,
+    "radius": 26,
+    "columns": 3,
+    "buttons": "pill",
+    "glass": 0.58
+  },
+  "sections": [
+    {
+      "id": "hero",
+      "type": "hero",
+      "on": true,
+      "tone": "soft",
+      "title": "Close Quarter Printing",
+      "text": "See the full collection, then check out on Etsy.",
+      "button": "Shop the collection",
+      "link": "Visit us on Etsy",
+      "image": "",
+      "nav": ""
+    },
+    {
+      "id": "spotlight",
+      "type": "spotlight",
+      "on": true,
+      "tone": "plain",
+      "title": "",
+      "text": "",
+      "count": 2,
+      "nav": ""
+    },
+    {
+      "id": "collections",
+      "type": "collections",
+      "on": true,
+      "tone": "plain",
+      "title": "Browse by collection",
+      "text": "",
+      "nav": ""
+    },
+    {
+      "id": "products",
+      "type": "products",
+      "on": true,
+      "tone": "soft",
+      "title": "From the shop",
+      "text": "",
+      "count": 6,
+      "category": "",
+      "button": "See everything",
+      "nav": ""
+    },
+    {
+      "id": "about",
+      "type": "media",
+      "on": false,
+      "tone": "plain",
+      "title": "About the shop",
+      "text": "Tell people who you are and how you make things.",
+      "image": "",
+      "side": "right",
+      "nav": "About"
+    },
+    {
+      "id": "questions",
+      "type": "faq",
+      "on": false,
+      "tone": "plain",
+      "title": "Questions",
+      "text": "How do I order?\nChoose a listing and press the buy button. You check out on Etsy.\n\nDo you take custom orders?\nWrite your answer here.",
+      "nav": "Questions"
+    },
+    {
+      "id": "etsy",
+      "type": "etsy",
+      "on": true,
+      "tone": "dark",
+      "title": "Find us on Etsy",
+      "text": "Reviews, shipping details and messages are all on our Etsy shop.",
+      "button": "Visit the Etsy shop",
+      "nav": ""
+    }
+  ],
+  "listings": [
+    {
+      "id": "sample-1",
+      "source": "sample",
+      "title": "Ember bottle vase",
+      "description": "A sample listing that shows how your own will look.\n\nImport your Etsy listings and this text, the price and the picture are replaced by yours.",
+      "price": 34,
+      "currency": "USD",
+      "quantity": 5,
+      "hasOptions": false,
+      "category": "Vases",
+      "url": "",
+      "featured": true,
+      "images": [
+        "art:0"
+      ]
+    },
+    {
+      "id": "sample-2",
+      "source": "sample",
+      "title": "Cobalt ripple vase",
+      "description": "A sample listing that shows how your own will look.\n\nImport your Etsy listings and this text, the price and the picture are replaced by yours.",
+      "price": 38,
+      "currency": "USD",
+      "quantity": 5,
+      "hasOptions": false,
+      "category": "Vases",
+      "url": "",
+      "featured": true,
+      "images": [
+        "art:1"
+      ]
+    },
+    {
+      "id": "sample-3",
+      "source": "sample",
+      "title": "Blush cone lamp base",
+      "description": "A sample listing that shows how your own will look.\n\nImport your Etsy listings and this text, the price and the picture are replaced by yours.",
+      "price": 46,
+      "currency": "USD",
+      "quantity": 5,
+      "hasOptions": false,
+      "category": "Lighting",
+      "url": "",
+      "featured": false,
+      "images": [
+        "art:2"
+      ]
+    },
+    {
+      "id": "sample-4",
+      "source": "sample",
+      "title": "Sunny flared planter",
+      "description": "A sample listing that shows how your own will look.\n\nImport your Etsy listings and this text, the price and the picture are replaced by yours.",
+      "price": 28,
+      "currency": "USD",
+      "quantity": 5,
+      "hasOptions": false,
+      "category": "Planters",
+      "url": "",
+      "featured": false,
+      "images": [
+        "art:3"
+      ]
+    },
+    {
+      "id": "sample-5",
+      "source": "sample",
+      "title": "Jade wave planter",
+      "description": "A sample listing that shows how your own will look.\n\nImport your Etsy listings and this text, the price and the picture are replaced by yours.",
+      "price": 32,
+      "currency": "USD",
+      "quantity": 5,
+      "hasOptions": false,
+      "category": "Planters",
+      "url": "",
+      "featured": false,
+      "images": [
+        "art:4"
+      ]
+    },
+    {
+      "id": "sample-6",
+      "source": "sample",
+      "title": "Violet orb bowl",
+      "description": "A sample listing that shows how your own will look.\n\nImport your Etsy listings and this text, the price and the picture are replaced by yours.",
+      "price": 30,
+      "currency": "USD",
+      "quantity": 5,
+      "hasOptions": false,
+      "category": "Vases",
+      "url": "",
+      "featured": false,
+      "images": [
+        "art:5"
+      ]
+    }
+  ]
+}

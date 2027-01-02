@@ -1,0 +1,59 @@
+# Close Quarter Printing storefront
+
+A customizable shop website for the Etsy shop
+[CloseQuarterPrinting](https://www.etsy.com/shop/CloseQuarterPrinting). It is
+separate from the SunBurn app and has no dependencies. The finished site is one
+file: `site/index.html`.
+
+## Use it
+
+1. Open `site/index.html` in a browser and press **Customize**.
+2. **Listings**: in Etsy, go to Shop Manager > Settings > Options > Download
+   Data, download your listings as a CSV, and choose that file. Importing again
+   updates prices, text and photos. Your featured, hidden, collection and
+   checkout choices stay. Etsy's CSV has no listing links or shop sections, so
+   buy buttons search your shop for the title until you add a link or run the
+   API sync below.
+3. **Design** and **Home page**: change colours, fonts, glass, text, photos and
+   sections. Every change can be undone.
+4. **Publish**: download the website and upload `index.html` to any static host
+   (Cloudflare Pages, Netlify, GitHub Pages, your own).
+
+Visitors do not see the panel. To edit the published site, add `#edit` to its
+address, change it, and upload the new download. Anyone can open `#edit`, but
+their changes stay in their own browser.
+
+Drafts live in one browser. Use **Download backup** to keep or move them.
+
+## Payments
+
+Buy buttons open Etsy, where the customer pays. To take a payment elsewhere,
+give a listing its own checkout link, such as a Stripe payment link. There is no
+cart.
+
+## Sync with Etsy's API (optional)
+
+This adds direct listing links and shop sections. Create an app at
+etsy.com/developers, then:
+
+```bash
+cd storefront
+ETSY_API_KEY="keystring:shared_secret" npm run sync
+```
+
+It updates `store.json` and rebuilds the site. To keep edits made in the browser,
+save your backup over `store.json` first. Never commit the key. Etsy's API terms
+limit how old displayed listing data may be, so check them and schedule the sync
+to match.
+
+## Develop
+
+| Command | Does |
+| --- | --- |
+| `npm run build` | Builds `site/index.html` from `src/` and `store.json` |
+| `npm test` | Tests import, merging, checkout links, escaping and the sync |
+
+Commit `site/index.html` after a build; a test checks that it is current.
+
+Liquid Glass edges bend what is behind them in Chromium browsers. Safari and
+Firefox show the same glass with blur and highlights, without the bending.

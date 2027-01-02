@@ -1,0 +1,18 @@
+// Puts the styles, script and store data into one file: site/index.html.
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { buildHtml } from './src/render.js';
+import { checkStore } from './src/store.js';
+
+const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
+
+/** The modules are joined into one script, so their imports and exports go away. */
+export const bundle = () => `{\n${['store', 'render', 'app'].map((m) => read(`src/${m}.js`)
+  .replace(/^import .*\n/gm, '').replace(/^export /gm, '')).join('\n')}}`;
+
+export const build = () => buildHtml({ store: checkStore(JSON.parse(read('store.json'))), css: read('src/styles.css'), js: bundle() });
+
+if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
+  mkdirSync(new URL('site/', import.meta.url), { recursive: true });
+  writeFileSync(new URL('site/index.html', import.meta.url), build());
+  console.log('Built storefront/site/index.html');
+}
