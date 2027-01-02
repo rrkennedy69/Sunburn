@@ -22,6 +22,9 @@ export const themeStyle = (store) => {
     `--on-accent:${textOn(accent)}`,
     `--r:${Math.min(48, Math.max(0, Number(t.radius) || 0))}px`,
     `--frost:${Math.min(95, Math.max(45, (Number(t.glass) || 0.58) * 100))}%`,
+    `--dim:${Math.min(0.85, Math.max(0, Number(t.dim) || 0))}`,
+    `--wall-ink:${t.wallText === 'dark' ? '#1d1d1f' : '#ffffff'}`,
+    `--wall-shade:${t.wallText === 'dark' ? '#ffffff' : '#000000'}`,
     `--btn:${t.buttons === 'square' ? '6px' : '999px'}`,
     `--cols:${Math.min(5, Math.max(2, Number(t.columns) || 3))}`,
     `--size:${Math.min(1.4, Math.max(0.7, Number(t.headings) || 1))}`,
@@ -149,7 +152,8 @@ const chrome = (store, main) => {
   const nav = store.sections.filter((x) => x.on && x.nav).map((x) => `<a href="#${esc(x.id)}">${esc(x.nav)}</a>`).join('');
   const year = new Date().getFullYear();
   const sample = visible(store).some((l) => l.source === 'sample');
-  return `${sample ? '<p class="sample">These are sample listings. Import yours from the Customize panel.</p>' : ''}${s.announcement ? `<p class="announce">${esc(s.announcement)}</p>` : ''}
+  const wall = image(store.theme.wallpaper);
+  return `${wall ? `<div class="wall"><img src="${esc(wall)}" alt=""></div>` : ''}${sample ? '<p class="sample">These are sample listings. Log in to import yours.</p>' : ''}${s.announcement ? `<p class="announce">${esc(s.announcement)}</p>` : ''}
     <header><div class="bar glass lens"><a class="brand" href="#home">${brand}</a><nav aria-label="Main"><a href="#shop">Shop</a>${nav}</nav></div></header>
     <main>${main}</main>
     <footer><div class="wrap"><div><strong>${esc(s.name)}</strong>${paras(s.footer)}</div><nav aria-label="Footer"><a href="#shop">Shop</a>${nav}${ext(safeLink(s.etsyUrl), 'Etsy', '')}${ext(safeLink(s.instagram), 'Instagram', '')}${ext(safeLink(s.facebook), 'Facebook', '')}${ext(safeLink(s.tiktok), 'TikTok', '')}${s.email ? `<a href="mailto:${esc(s.email)}">${esc(s.email)}</a>` : ''}</nav>
@@ -172,17 +176,19 @@ export const buildHtml = ({ store, css, js }) => {
   const s = store.shop;
   const share = [store.sections.find((x) => x.type === 'hero')?.image, ...visible(store).map((l) => l.images[0])].find((u) => /^https?:/.test(u ?? ''));
   const icon = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="${safeColor(store.theme.accent, '#0a5cff')}"/><text x="16" y="23" text-anchor="middle" font-family="sans-serif" font-weight="700" font-size="19" fill="${textOn(safeColor(store.theme.accent, '#0a5cff'))}">${esc(s.name.slice(0, 1))}</text></svg>`)}`;
+  // The script adds the background image, so the file does not carry it twice.
+  const first = renderSite(store).replace(/(<div class="wall">)<img[^>]*>/, '$1');
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <title>${esc(s.name)}</title>
-<meta name="claude:search" content="Online storefront with a home page, a searchable shop and listing pages, plus a Customize panel that changes the colours, text, photos, sections and listings. Large type and generous white space, in the manner of a modern product site. Also known as a web shop or Etsy store website.">
+<meta name="claude:search" content="Online storefront with a home page, a searchable shop and listing pages, plus an owner login that opens settings for the colours, text, photos, sections and listings. Large type and generous white space, in the manner of a modern product site. Also known as a web shop or Etsy store website.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="${esc(s.description)}">
 <meta property="og:title" content="${esc(s.name)}"><meta property="og:description" content="${esc(s.description)}">${share ? `<meta property="og:image" content="${esc(share)}">` : ''}
 <link rel="icon" href="${icon}">
 <link id="font" rel="stylesheet" href="${esc(fontHref(store))}">
 <style id="css">${css}</style></head><body>
-<div id="site" style="${esc(themeStyle(store))}">${renderSite(store)}</div>
+<div id="site" style="${esc(themeStyle(store))}">${first}</div>
 <div id="editor"></div><div id="lenses" aria-hidden="true"></div>
 <script type="application/json" id="store">${JSON.stringify(store).replace(/</g, '\\u003c')}<\/script>
 <script id="js">${js}<\/script>

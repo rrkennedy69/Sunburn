@@ -7,21 +7,37 @@ file: `site/index.html`.
 
 ## Use it
 
-1. Open `site/index.html` in a browser and press **Customize**.
+1. Open `site/index.html` in a browser and press **Log in** at the bottom
+   right. The first time, you choose the username and password.
 2. **Listings**: in Etsy, go to Shop Manager > Settings > Options > Download
    Data, download your listings as a CSV, and choose that file. Importing again
    updates prices, text and photos. Your featured, hidden, collection and
    checkout choices stay. Etsy's CSV has no listing links or shop sections, so
    buy buttons search your shop for the title until you add a link or run the
    API sync below.
-3. **Design** and **Home page**: change colours, fonts, glass, text, photos and
-   sections. Every change can be undone.
+3. **Design** and **Home page**: change colours, the shop background picture, fonts,
+   glass, text, photos and sections. Every change can be undone.
 4. **Publish**: download the website and upload `index.html` to any static host
    (Cloudflare Pages, Netlify, GitHub Pages, your own).
 
-Visitors do not see the panel. To edit the published site, add `#edit` to its
-address, change it, and upload the new download. Anyone can open `#edit`, but
-their changes stay in their own browser.
+To edit the published site, log in on it, change it, and upload the new download.
+
+### What the login does
+
+It keeps visitors out of the settings. There is no server behind it: a salted,
+slow hash of the login is part of the published page, so use a password you use
+nowhere else. Nobody can change the live site through the settings, because every
+edit stays in the editor's own browser until the file is uploaded. The account at
+your web host is what protects the site. It is not a login for customers.
+
+Forgot it? Open your own copy of `site/index.html`, choose **Make a new login**,
+open your backup under Publish, and upload the site again. Backups leave the login out.
+
+### Background picture
+
+`assets/shop-background.webp` is the default. Upload another under **Design >
+Shop background**. The supplied picture shows faint Unsplash watermarks, so
+replace it with the licensed download before launch.
 
 Drafts live in one browser. Use **Download backup** to keep or move them.
 

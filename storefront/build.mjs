@@ -9,7 +9,15 @@ const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
 export const bundle = () => `{\n${['store', 'render', 'app'].map((m) => read(`src/${m}.js`)
   .replace(/^import .*\n/gm, '').replace(/^export /gm, '')).join('\n')}}`;
 
-export const build = () => buildHtml({ store: checkStore(JSON.parse(read('store.json'))), css: read('src/styles.css'), js: bundle() });
+/** store.json may name a file in assets/; the page carries it inline. */
+const load = () => {
+  const store = checkStore(JSON.parse(read('store.json')));
+  const file = /^assets\/[\w-]+\.(webp|png|jpeg)$/.exec(store.theme.wallpaper ?? '');
+  if (file) store.theme.wallpaper = `data:image/${file[1]};base64,${readFileSync(new URL(file[0], import.meta.url), 'base64')}`;
+  return store;
+};
+
+export const build = () => buildHtml({ store: load(), css: read('src/styles.css'), js: bundle() });
 
 if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
   mkdirSync(new URL('site/', import.meta.url), { recursive: true });

@@ -148,6 +148,22 @@ export const checkout = (store, l) => {
   return { url: `${shop.split('?')[0]}?search_query=${encodeURIComponent(l.title)}`, label };
 };
 
+/**
+ * Salted, slow hash of the owner's login. The published page carries it, so it
+ * hides the settings from visitors but is not a server-side account.
+ */
+export const hashLogin = async (user, password, salt) => {
+  const text = new TextEncoder();
+  const key = await crypto.subtle.importKey('raw', text.encode(password), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', iterations: 600000, salt: text.encode(`${salt}:${user.trim().toLowerCase()}`) }, key, 256);
+  return [...new Uint8Array(bits)].map((b) => b.toString(16).padStart(2, '0')).join('');
+};
+export const makeLogin = async (user, password) => {
+  const salt = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
+  return { salt, hash: await hashLogin(user, password, salt) };
+};
+export const checkLogin = async (auth, user, password) => (await hashLogin(user, password, auth.salt)) === auth.hash;
+
 /** A store file from disk or the browser, checked well enough to render. */
 export const checkStore = (s) => {
   if (!s || typeof s !== 'object' || !s.shop || !s.theme || !Array.isArray(s.sections) || !Array.isArray(s.listings)) {

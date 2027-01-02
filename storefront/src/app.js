@@ -1,5 +1,5 @@
-// Browser entry: routing, and the Customize panel.
-import { esc, slug, categories, findListings, listingsFromCsv, mergeListings, checkStore } from './store.js';
+// Browser entry: routing, the owner login, and the settings panel behind it.
+import { esc, slug, makeLogin, checkLogin, categories, findListings, listingsFromCsv, mergeListings, checkStore } from './store.js';
 import { FONTS, fontHref, themeStyle, image, grid, renderSite, buildHtml } from './render.js';
 
 const $ = (q, el = document) => el.querySelector(q);
@@ -20,13 +20,18 @@ const readDraft = () => { try { return checkStore(JSON.parse(localStorage.getIte
 const loadDraft = () => {
   const d = readDraft();
   if (!d) return;
-  if ((d.updated ?? 0) >= (original.updated ?? 0)) store = { ...d, published: original.published };
-  else olderDraft = d;
+  const auth = original.auth ?? d.auth;
+  if ((d.updated ?? 0) >= (original.updated ?? 0)) store = { ...d, published: original.published, auth };
+  else { olderDraft = d; store.auth = auth; }
 };
 
 const draw = () => {
   site.setAttribute('style', themeStyle(store));
+  const wall = $('.wall', site);
   site.innerHTML = renderSite(store, route(), filters);
+  // Keep the decoded background, or it flickers while typing.
+  const next = $('.wall', site);
+  if (wall && next?.innerHTML === wall.innerHTML) next.replaceWith(wall);
   const href = fontHref(store);
   if ($('#font').getAttribute('href') !== href) $('#font').href = href;
   document.title = store.shop.name;
@@ -57,7 +62,7 @@ const lenses = () => {
 };
 
 const go = () => {
-  if (route() === 'edit') openEditor();
+  if (route() === 'edit') enter();
   draw();
   const target = route() && document.getElementById(route());
   if (target && site.contains(target)) target.scrollIntoView(); else scrollTo(0, 0);
@@ -101,7 +106,7 @@ const change = (fn, key = '') => {
 const travel = (from, to) => {
   if (!from.length) return;
   to.push(JSON.stringify(store));
-  store = JSON.parse(from.pop());
+  store = { ...JSON.parse(from.pop()), auth: store.auth };
   lastKey = ''; save(); draw(); drawPanel();
 };
 const say = (t) => { status = t; refreshBar(); };
@@ -149,6 +154,8 @@ const SECTION_FIELDS = {
 const TABS = {
   design: () => `<h3>Colours</h3><div class="palettes">${Object.entries(PALETTES).map(([n, c]) => `<button type="button" data-act="palette" data-arg="${n}"><i style="background:linear-gradient(90deg,${c[0]} 0 34%,${c[2]} 34% 67%,${c[3]} 67%)"></i>${n}</button>`).join('')}</div>
     <div class="swatches">${field('theme.background', 'Background', 'color')}${field('theme.surface', 'Tiles', 'color')}${field('theme.text', 'Text', 'color')}${field('theme.accent', 'Buttons', 'color')}</div>
+    <h3>Shop background</h3>${field('theme.wallpaper', 'Picture behind the whole site', 'image')}${original.theme.wallpaper && store.theme.wallpaper !== original.theme.wallpaper ? '<button type="button" data-act="wall">Use the original picture</button>' : ''}
+    ${store.theme.wallpaper ? `${field('theme.dim', 'Fade the picture', 'range', [0, 0.85, 0.05])}${field('theme.wallText', 'Text over the picture', 'select', [['light', 'Light'], ['dark', 'Dark']])}` : ''}
     <h3>Style</h3>${field('theme.font', 'Font', 'select', Object.entries(FONTS).map(([k, f]) => [k, f[0]]))}${field('theme.headings', 'Heading size', 'range', [0.7, 1.4, 0.05])}${field('theme.glass', 'Glass: clear to frosted', 'range', [0.45, 0.95, 0.01])}${field('theme.radius', 'Corner roundness', 'range', [0, 48, 1])}
     ${field('theme.columns', 'Listings per row', 'select', [2, 3, 4, 5].map((n) => [n, n]))}${field('theme.buttons', 'Button shape', 'select', [['pill', 'Rounded'], ['square', 'Square']])}
     <h3>Shop</h3>${field('shop.name', 'Shop name')}${field('shop.logo', 'Logo', 'image')}${field('shop.description', 'Description for search engines', 'area')}${field('shop.announcement', 'Announcement bar')}
@@ -177,12 +184,16 @@ const TABS = {
     }).join('')}`,
 
   publish: () => `<h3>Publish your website</h3>${store.listings.some((l) => l.source === 'sample' && !l.hidden) ? '<p class="warn">Your shop still shows sample listings. Import yours before you publish.</p>' : ''}
-    <p>Download your site as one file, index.html, and upload it to any web host. Visitors see the site without this panel. To edit it later, add #edit to the end of your site’s address, make changes, and upload the new file.</p>
+    <p>Download your site as one file, index.html, and upload it to any web host. Visitors need your login to open these settings. To edit the site later, log in at the bottom right of the page, make changes, and upload the new file.</p>
     <div class="row"><button type="button" class="main" data-act="site">Download website</button><button type="button" data-act="copyhtml">Copy website code</button></div>
     <h3>Backup</h3><p>Drafts live only in this browser. Keep a backup to continue on another computer.</p>
     <div class="row"><button type="button" data-act="backup">Download backup</button><label class="b">Open backup<input type="file" accept=".json,application/json" data-restore hidden></label><button type="button" data-act="reset">Start over</button></div>`,
+
+  account: () => `<h3>Your login</h3><p>It hides these settings from visitors. Changes show on your live site only after you upload the new file to your web host, so your host account is what protects the site. Your password is stored scrambled inside the page: use one you use nowhere else.</p>
+    <p>A new login reaches your live site the next time you upload it.</p>
+    <div class="row"><button type="button" data-act="newlogin">Change login</button><button type="button" data-act="logout">Log out</button></div>`,
 };
-const TAB_NAMES = { design: 'Design', home: 'Home page', listings: 'Listings', publish: 'Publish' };
+const TAB_NAMES = { design: 'Design', home: 'Home page', listings: 'Listings', publish: 'Publish', account: 'Account' };
 
 const refreshBar = () => {
   if (!editing) return;
@@ -192,15 +203,60 @@ const refreshBar = () => {
 };
 function drawPanel() {
   if (!editing) {
-    panel.innerHTML = store.published ? '' : '<button type="button" class="open" data-act="open">Customize</button>';
+    panel.innerHTML = `<button type="button" class="open" data-act="open">${loggedIn() ? 'Settings' : 'Log in'}</button>`;
     return;
   }
   const top = $('.body', panel)?.scrollTop ?? 0;
-  panel.innerHTML = `<aside aria-label="Customize"><div class="bar"><strong>Customize</strong><button type="button" data-act="undo">Undo</button><button type="button" data-act="redo">Redo</button><button type="button" class="wide" data-act="phone" aria-pressed="${phone}">Phone view</button><button type="button" data-act="close">Close</button></div>
+  panel.innerHTML = `<aside aria-label="Settings"><div class="bar"><strong>Settings</strong><button type="button" data-act="undo">Undo</button><button type="button" data-act="redo">Redo</button><button type="button" class="wide" data-act="phone" aria-pressed="${phone}">Phone view</button><button type="button" data-act="close">Close</button></div>
     <div class="tabs">${Object.entries(TAB_NAMES).map(([k, n]) => `<button type="button" data-act="tab" data-arg="${k}" aria-pressed="${k === tab}">${n}</button>`).join('')}</div>
     <div class="body">${olderDraft ? '<p class="warn">You have an older unpublished draft in this browser. <button type="button" data-act="olddraft">Open it</button></p>' : ''}${TABS[tab]()}</div><p id="status" role="status"></p></aside>`;
   $('.body', panel).scrollTop = top;
   refreshBar();
+}
+
+// ---- Login ----
+const SESSION = 'storefront-session';
+let session = '';
+try { session = sessionStorage.getItem(SESSION) ?? ''; } catch { /* storage is off: the login lasts until reload */ }
+function loggedIn() { return Boolean(store.auth && session === store.auth.hash); }
+const remember = (hash) => {
+  session = hash;
+  try { sessionStorage.setItem(SESSION, hash); } catch { /* see above */ }
+};
+function enter() { if (loggedIn()) openEditor(); else askLogin(!store.auth); }
+function askLogin(create) {
+  if ($('dialog', panel)) return;
+  panel.insertAdjacentHTML('beforeend', `<dialog aria-labelledby="login-title"><form id="login"><h3 id="login-title">${create ? 'Create your login' : 'Log in'}</h3>
+    ${create ? '<p>Choose the name and password that open your site settings. Use a password you use nowhere else.</p>' : ''}
+    <div class="f"><label for="login-user">Username</label><input type="text" id="login-user" autocomplete="username" autocapitalize="none" required></div>
+    <div class="f"><label for="login-pass">Password</label><input type="password" id="login-pass" autocomplete="${create ? 'new-password' : 'current-password'}"${create ? ' minlength="10"' : ''} required>${create ? '<small>At least 10 characters</small>' : ''}</div>
+    <p id="login-error" role="alert"></p>
+    <div class="row"><button class="main">${create ? 'Create login' : 'Log in'}</button><button type="button" data-act="cancel">Cancel</button></div>
+    ${!create && !store.published ? '<button type="button" class="link" data-act="newlogin">Forgot it? Make a new login</button>' : ''}</form></dialog>`);
+  const box = $('dialog', panel);
+  box.addEventListener('close', () => box.remove());
+  $('form', box).addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const go = $('.main', box), error = $('#login-error');
+    const user = $('#login-user').value, pass = $('#login-pass').value;
+    error.textContent = '';
+    if (!globalThis.crypto?.subtle) { error.textContent = 'Logging in needs a secure address. Open the site with https://.'; return; }
+    go.disabled = true;
+    try {
+      if (create) {
+        store.auth = await makeLogin(user, pass);
+        save();
+      } else if (!await checkLogin(store.auth, user, pass)) {
+        error.textContent = 'That username and password do not match.';
+        $('#login-pass').select();
+        return;
+      }
+      remember(store.auth.hash);
+      box.close();
+      openEditor(); draw(); drawPanel();
+    } finally { go.disabled = false; }
+  });
+  box.showModal();
 }
 function openEditor() {
   if (editing) return;
@@ -222,7 +278,11 @@ const download = (name, type, text) => {
 const siteHtml = () => buildHtml({ store: { ...store, published: true }, css, js });
 
 const ACTIONS = {
-  open: () => { openEditor(); draw(); },
+  open: () => { enter(); if (editing) draw(); },
+  cancel: () => $('dialog', panel).close(),
+  newlogin: () => { const d = $('dialog', panel); if (d) { d.close(); d.remove(); } askLogin(true); },
+  logout: () => { remember(''); ACTIONS.close(); if (store.published) { store = clone(original); draw(); } },
+  wall: () => change(() => { store.theme.wallpaper = original.theme.wallpaper; }),
   close: () => { editing = phone = false; document.body.classList.remove('editing', 'phone'); drawPanel(); },
   tab: (t) => { tab = t; drawPanel(); $('.body', panel).scrollTop = 0; },
   undo: () => travel(past, future),
@@ -250,9 +310,9 @@ const ACTIONS = {
   unphoto: (a) => change(() => { const [i, n] = a.split('.'); store.listings[i].images.splice(+n, 1); }),
   site: () => { download('index.html', 'text/html', siteHtml()); say('Website file created. If no download started, use Copy website code.'); },
   copyhtml: () => navigator.clipboard.writeText(siteHtml()).then(() => say('Copied. Save it as index.html.'), () => say('Copying was blocked. Use Download website.')),
-  backup: () => { download('store.json', 'application/json', JSON.stringify(store, null, 2)); say('Backup file created.'); },
-  reset: () => change(() => { store = clone(original); }),
-  olddraft: () => { const d = olderDraft; olderDraft = null; change(() => { store = { ...d, published: original.published }; }); },
+  backup: () => { download('store.json', 'application/json', JSON.stringify({ ...store, auth: undefined }, null, 2)); say('Backup file created.'); },
+  reset: () => change(() => { store = { ...clone(original), auth: store.auth }; }),
+  olddraft: () => { const d = olderDraft; olderDraft = null; change(() => { store = { ...d, published: original.published, auth: store.auth }; }); },
 };
 
 const shrink = async (file) => {
@@ -295,7 +355,7 @@ panel.addEventListener('change', async (e) => {
       change(() => { store.listings = mergeListings(store.listings, found); });
       say(`Imported ${found.length} listings`);
     }
-    if ('restore' in d) { const s = checkStore(JSON.parse(await file.text())); change(() => { store = { ...s, published: original.published }; }); say('Backup opened'); }
+    if ('restore' in d) { const s = checkStore(JSON.parse(await file.text())); change(() => { store = { ...s, published: original.published, auth: store.auth }; }); say('Backup opened'); }
   } catch (err) {
     say('image' in d ? 'That photo could not be read. Use a JPEG, PNG or WebP.' : err instanceof SyntaxError ? 'This is not a store backup file.' : err.message);
   }
@@ -310,5 +370,5 @@ panel.addEventListener('toggle', (e) => {
 
 if (!store.published) loadDraft();
 addEventListener('hashchange', go);
-go();
 drawPanel();
+go();

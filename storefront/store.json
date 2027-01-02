@@ -1,5 +1,5 @@
 {
-  "updated": 0,
+  "updated": 1798904942905,
   "published": false,
   "shop": {
     "name": "Close Quarter Printing",
@@ -24,7 +24,10 @@
     "radius": 26,
     "columns": 3,
     "buttons": "pill",
-    "glass": 0.58
+    "glass": 0.58,
+    "wallpaper": "assets/shop-background.webp",
+    "dim": 0.4,
+    "wallText": "light"
   },
   "sections": [
     {

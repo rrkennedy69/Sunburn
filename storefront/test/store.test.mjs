@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { parseCsv, listingsFromCsv, mergeListings, findListings, checkout, money, textOn, decode } from '../src/store.js';
+import { parseCsv, listingsFromCsv, mergeListings, findListings, checkout, money, textOn, decode, makeLogin, checkLogin } from '../src/store.js';
 import { renderSite, themeStyle, buildHtml } from '../src/render.js';
 import { build } from '../build.mjs';
 import { fetchListings } from '../sync-etsy.mjs';
@@ -58,6 +58,23 @@ test('listing text and settings cannot inject markup', () => {
   for (const html of [renderSite(s), renderSite(s, 'shop'), renderSite(s, 'item-sample-1')]) assert.ok(!/<img src=x|<script|javascript:/.test(html));
   assert.match(themeStyle(s), /--bg:#ffffff/);
   assert.equal(buildHtml({ store: s, css: '', js: '' }).match(/<script/g).length, 2);
+});
+
+test('login accepts only the right name and password, and stores neither', async () => {
+  const auth = await makeLogin('Owner', 'correct horse');
+  assert.ok(await checkLogin(auth, ' owner', 'correct horse'));
+  assert.ok(!await checkLogin(auth, 'owner', 'correct horsf'));
+  assert.ok(!await checkLogin(auth, 'other', 'correct horse'));
+  assert.ok(!/owner|horse/i.test(JSON.stringify(auth)));
+});
+
+test('shop background is drawn once, and only from a safe picture', () => {
+  const s = base();
+  s.theme.wallpaper = 'data:image/png;base64,AAAA';
+  assert.match(renderSite(s), /class="wall"><img src="data:image/);
+  assert.equal(buildHtml({ store: s, css: '', js: '' }).split('base64,AAAA').length, 2);
+  s.theme.wallpaper = 'javascript:1';
+  assert.ok(!renderSite(s).includes('class="wall"'));
 });
 
 test('button text contrasts with the accent', () => {
