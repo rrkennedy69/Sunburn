@@ -15,6 +15,8 @@ export const slug = (v) =>
   String(v ?? '').normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
 
 export const safeLink = (u) => (/^(https?:\/\/|mailto:)/i.test(String(u ?? '').trim()) ? String(u).trim() : '');
+/** A link typed by the owner: another site, an email, or a place on this site such as #shop. */
+export const anyLink = (u) => (/^#[\w-]+$/.test(String(u ?? '').trim()) ? String(u).trim() : safeLink(u));
 export const safeColor = (c, fallback) => (/^#[0-9a-f]{6}$/i.test(c ?? '') ? c : fallback);
 
 /** Black or white, whichever reads better on the given colour. */
@@ -112,12 +114,13 @@ export const mergeListings = (current, incoming) => {
       featured: o.featured,
       hidden: o.hidden,
       buyUrl: o.buyUrl,
+      badge: o.badge,
     };
   });
   return [...merged, ...current.filter((l) => l.source === 'manual')];
 };
 
-export const visible = (store) => store.listings.filter((l) => !l.hidden);
+export const visible = (store) => store.listings.filter((l) => !l.hidden && !(store.shop.hideSold && l.quantity === 0));
 export const featured = (store) => {
   const all = visible(store);
   const picks = all.filter((l) => l.featured);
@@ -164,6 +167,22 @@ export const makeLogin = async (user, password) => {
 };
 export const checkLogin = async (auth, user, password) => (await hashLogin(user, password, auth.salt)) === auth.hash;
 
+/** A link to a YouTube or Vimeo page, or to a video file, as something a page can play. */
+export const videoOf = (u) => {
+  const url = safeLink(u);
+  const yt = /(?:youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|embed\/)|youtu\.be\/)([\w-]{11})/.exec(url);
+  if (yt) return { frame: `https://www.youtube-nocookie.com/embed/${yt[1]}` };
+  const vm = /vimeo\.com\/(?:video\/)?(\d+)/.exec(url);
+  if (vm) return { frame: `https://player.vimeo.com/video/${vm[1]}` };
+  return /^https:.*\.(mp4|webm)(\?|$)/i.test(url) ? { file: url } : null;
+};
+
+// Settings added after the first version. Older drafts and backups get these values.
+const SHOP = { shopLabel: 'Shop', showPrices: true, showSearch: true, showRelated: true, hideSold: false, sort: 'default', ratio: '1 / 1', seoTitle: '', shareImage: '', icon: '', credit: '' };
+const THEME = { glass: 0.58, dim: 0.4, wallText: 'light', wallpaper: '', headingFont: '', weight: 600, textSize: 17, width: 1240, space: 1, header: 'float', card: 'auto', css: '' };
+export const SECTION_DEFAULTS = { title: '', text: '', nav: '', tone: 'plain', align: '', space: '', full: false, bg: '#ffffff', ink: '#1d1d1f', bgImage: '', bgDim: 0.4, bgText: 'light' };
+export const allSections = (store) => [store.sections, ...(store.pages ?? []).map((p) => p.sections)];
+
 /** A store file from disk or the browser, checked well enough to render. */
 export const checkStore = (s) => {
   if (!s || typeof s !== 'object' || !s.shop || !s.theme || !Array.isArray(s.sections) || !Array.isArray(s.listings)) {
@@ -176,6 +195,14 @@ export const checkStore = (s) => {
     l.price = Number(l.price) || 0;
     l.images = Array.isArray(l.images) ? l.images : [];
   });
-  s.sections.forEach((x, i) => { x.id = slug(x.id) || `section-${i}`; });
+  s.shop = { ...SHOP, ...s.shop };
+  s.theme = { ...THEME, ...s.theme };
+  s.menu = Array.isArray(s.menu) ? s.menu : [];
+  s.palettes = Array.isArray(s.palettes) ? s.palettes : [];
+  s.pages = (Array.isArray(s.pages) ? s.pages : []).filter((p) => p && Array.isArray(p.sections));
+  s.pages.forEach((p, i) => { p.id = slug(p.id) || `page-${i}`; p.title = String(p.title ?? ''); });
+  allSections(s).forEach((list) => list.forEach((x, i) => {
+    Object.assign(x, { ...SECTION_DEFAULTS, ...x, id: slug(x.id) || `section-${i}`, items: Array.isArray(x.items) ? x.items : [] });
+  }));
   return s;
 };

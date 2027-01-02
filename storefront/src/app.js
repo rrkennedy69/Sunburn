@@ -1,6 +1,7 @@
 // Browser entry: routing, the owner login, and the settings panel behind it.
-import { esc, slug, makeLogin, checkLogin, categories, findListings, listingsFromCsv, mergeListings, checkStore } from './store.js';
-import { FONTS, fontHref, themeStyle, image, grid, renderSite, buildHtml } from './render.js';
+import { makeLogin, checkLogin, findListings, listingsFromCsv, mergeListings, checkStore, allSections, textOn, SECTION_DEFAULTS } from './store.js';
+import { fontHref, themeStyle, siteClass, customCss, grid, findPage, renderSite, buildHtml } from './render.js';
+import { PALETTES, TYPES, SCREENS, screen } from './panel.js';
 
 const $ = (q, el = document) => el.querySelector(q);
 const site = $('#site'), panel = $('#editor');
@@ -11,8 +12,8 @@ const route = () => { try { return decodeURIComponent(location.hash.slice(1)); }
 
 const original = JSON.parse($('#store').textContent);
 let store = clone(original);
-let editing = false, tab = 'design', phone = false, status = '', olderDraft = null;
-const filters = { query: '', sort: 'default' };
+let editing = false, tab = 'home', page = -1, listQuery = '', phone = false, status = '', olderDraft = null;
+const filters = { query: '', sort: '' };
 const opened = new Set();
 
 const readDraft = () => { try { return checkStore(JSON.parse(localStorage.getItem(DRAFT))); } catch { return null; } };
@@ -27,6 +28,8 @@ const loadDraft = () => {
 
 const draw = () => {
   site.setAttribute('style', themeStyle(store));
+  site.className = siteClass(store);
+  if ($('#custom').textContent !== customCss(store)) $('#custom').textContent = customCss(store);
   const wall = $('.wall', site);
   site.innerHTML = renderSite(store, route(), filters);
   // Keep the decoded background, or it flickers while typing.
@@ -34,8 +37,9 @@ const draw = () => {
   if (wall && next?.innerHTML === wall.innerHTML) next.replaceWith(wall);
   const href = fontHref(store);
   if ($('#font').getAttribute('href') !== href) $('#font').href = href;
-  document.title = store.shop.name;
+  document.title = store.shop.seoTitle || store.shop.name;
   lenses();
+  if (editing) makeEditable();
 };
 
 // Liquid Glass edges: bend what is behind each .lens element with a displacement map
@@ -63,6 +67,10 @@ const lenses = () => {
 
 const go = () => {
   if (route() === 'edit') enter();
+  if (editing && /^(home|edit|page-.*|)$/.test(route())) {
+    const now = store.pages.indexOf(findPage(store, route()));
+    if (now !== page) { page = now; if (tab === 'pages') drawPanel(); }
+  }
   draw();
   const target = route() && document.getElementById(route());
   if (target && site.contains(target)) target.scrollIntoView(); else scrollTo(0, 0);
@@ -72,7 +80,7 @@ site.addEventListener('input', (e) => {
   if (e.target.id === 'shop-search') filters.query = e.target.value;
   else if (e.target.id === 'shop-sort') filters.sort = e.target.value;
   else return;
-  $('#results').innerHTML = grid(findListings(store, { ...filters, category: route().slice(5) }));
+  $('#results').innerHTML = grid(store, findListings(store, { query: filters.query, sort: filters.sort || store.shop.sort, category: route().slice(5) }));
 });
 const showPhoto = (i) => {
   const g = $('#gallery');
@@ -96,11 +104,12 @@ const save = () => {
   try { localStorage.setItem(DRAFT, JSON.stringify(store)); status = 'Draft saved in this browser'; }
   catch { status = 'Too large to save here. Download a backup from Publish.'; }
 };
-const change = (fn, key = '') => {
+const change = (fn, key = '', redraw = true) => {
   const now = Date.now();
   if (!key || key !== lastKey || now - lastTime > 1200) { past.push(JSON.stringify(store)); if (past.length > 30) past.shift(); }
   lastKey = key; lastTime = now; future.length = 0;
-  fn(); save(); draw();
+  fn(); save();
+  if (redraw) draw();
   if (!key) drawPanel(); else refreshBar();
 };
 const travel = (from, to) => {
@@ -113,87 +122,49 @@ const say = (t) => { status = t; refreshBar(); };
 const at = (path) => path.split('.').reduce((o, k) => o?.[k], store);
 const put = (path, v) => { const keys = path.split('.'), last = keys.pop(); keys.reduce((o, k) => o[k], store)[last] = v; };
 
-const field = (path, label, kind = 'text', opts) => {
-  const id = `f-${path.replace(/\./g, '-')}`, v = at(path), a = `id="${id}" data-path="${path}"`;
-  if (kind === 'check') return `<label class="check"><input type="checkbox" ${a}${v ? ' checked' : ''}> ${label}</label>`;
-  if (kind === 'image') return `<div class="f"><span>${label}</span><div class="upload">${image(v) ? `<img src="${esc(image(v))}" alt="">` : ''}<label class="b">Upload<input type="file" accept="image/*" data-image="${path}" hidden></label>${v ? `<button type="button" data-act="clear" data-arg="${path}">Remove</button>` : ''}</div></div>`;
-  const input = {
-    area: () => `<textarea ${a} rows="${opts ?? 3}">${esc(v)}</textarea>`,
-    select: () => `<select ${a}>${opts.map(([o, t]) => `<option value="${esc(o)}"${String(v ?? '') === String(o) ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>`,
-    range: () => `<input type="range" ${a} min="${opts[0]}" max="${opts[1]}" step="${opts[2]}" value="${esc(v)}">`,
-    color: () => `<input type="color" ${a} value="${esc(v)}">`,
-    number: () => `<input type="number" ${a} min="0" step="${opts ?? 1}" value="${esc(v)}">`,
-    text: () => `<input type="text" ${a} value="${esc(v)}"${opts ? ` list="${opts}"` : ''}>`,
-  }[kind]();
-  return `<div class="f${kind === 'color' ? ' swatch' : ''}"><label for="${id}">${label}</label>${input}</div>`;
+// ---- Typing on the page itself ----
+const sectionPath = (id) => {
+  const where = ['sections', ...store.pages.map((_, i) => `pages.${i}.sections`)];
+  for (const [n, list] of allSections(store).entries()) {
+    const i = list.findIndex((s) => s.id === id);
+    if (i >= 0) return `${where[n]}.${i}`;
+  }
+  return '';
 };
-
-const PALETTES = {
-  Studio: ['#ffffff', '#f4f4f6', '#1d1d1f', '#0a5cff'],
-  Graphite: ['#111113', '#1e1e21', '#f5f5f7', '#ff6a2b'],
-  Poster: ['#ffcf33', '#ffdf73', '#17140a', '#1b3dff'],
-  Blush: ['#fff5f8', '#fbdce7', '#34101f', '#d11f5b'],
-  Forest: ['#f7faf6', '#dfeadf', '#10291d', '#0e7a4f'],
-};
-const TYPES = {
-  hero: 'Hero', spotlight: 'Featured tiles', collections: 'Collections', products: 'Listing grid',
-  media: 'Photo and text', text: 'Text', faq: 'Questions', etsy: 'Etsy link',
-};
-const COUNT = [2, 3, 4, 6, 8, 9, 12, 16, 24].map((n) => [n, n]);
-const SECTION_FIELDS = {
-  hero: [['button', 'Button text'], ['link', 'Etsy link text'], ['image', 'Photo', 'image']],
-  spotlight: [['count', 'How many', 'select', COUNT.slice(0, 4)]],
-  collections: [],
-  products: [['count', 'How many', 'select', COUNT], ['category', 'Collection', 'cat'], ['button', 'Link text']],
-  media: [['image', 'Photo', 'image'], ['side', 'Photo side', 'select', [['right', 'Right'], ['left', 'Left']]]],
-  text: [['button', 'Button text'], ['url', 'Button link']],
-  faq: [],
-  etsy: [['button', 'Button text']],
-};
-
-const TABS = {
-  design: () => `<h3>Colours</h3><div class="palettes">${Object.entries(PALETTES).map(([n, c]) => `<button type="button" data-act="palette" data-arg="${n}"><i style="background:linear-gradient(90deg,${c[0]} 0 34%,${c[2]} 34% 67%,${c[3]} 67%)"></i>${n}</button>`).join('')}</div>
-    <div class="swatches">${field('theme.background', 'Background', 'color')}${field('theme.surface', 'Tiles', 'color')}${field('theme.text', 'Text', 'color')}${field('theme.accent', 'Buttons', 'color')}</div>
-    <h3>Shop background</h3>${field('theme.wallpaper', 'Picture behind the whole site', 'image')}${original.theme.wallpaper && store.theme.wallpaper !== original.theme.wallpaper ? '<button type="button" data-act="wall">Use the original picture</button>' : ''}
-    ${store.theme.wallpaper ? `${field('theme.dim', 'Fade the picture', 'range', [0, 0.85, 0.05])}${field('theme.wallText', 'Text over the picture', 'select', [['light', 'Light'], ['dark', 'Dark']])}` : ''}
-    <h3>Style</h3>${field('theme.font', 'Font', 'select', Object.entries(FONTS).map(([k, f]) => [k, f[0]]))}${field('theme.headings', 'Heading size', 'range', [0.7, 1.4, 0.05])}${field('theme.glass', 'Glass: clear to frosted', 'range', [0.45, 0.95, 0.01])}${field('theme.radius', 'Corner roundness', 'range', [0, 48, 1])}
-    ${field('theme.columns', 'Listings per row', 'select', [2, 3, 4, 5].map((n) => [n, n]))}${field('theme.buttons', 'Button shape', 'select', [['pill', 'Rounded'], ['square', 'Square']])}
-    <h3>Shop</h3>${field('shop.name', 'Shop name')}${field('shop.logo', 'Logo', 'image')}${field('shop.description', 'Description for search engines', 'area')}${field('shop.announcement', 'Announcement bar')}
-    ${field('shop.etsyUrl', 'Etsy shop link')}${field('shop.buyLabel', 'Buy button text')}${field('shop.email', 'Email')}${field('shop.instagram', 'Instagram link')}${field('shop.facebook', 'Facebook link')}${field('shop.tiktok', 'TikTok link')}${field('shop.footer', 'Footer text', 'area')}`,
-
-  home: () => `<p>Turn sections on or off, move them, and edit what they say.</p>${store.sections.map((s, i) => {
-    const p = `sections.${i}`, k = `s:${s.id}`;
-    return `<details data-key="${k}"${opened.has(k) ? ' open' : ''}><summary><span>${esc(s.title || TYPES[s.type])}</span><small>${TYPES[s.type]}${s.on ? '' : ', off'}</small></summary>
-      <div class="row"><button type="button" data-act="up" data-arg="${i}"${i ? '' : ' disabled'}>Up</button><button type="button" data-act="down" data-arg="${i}"${i < store.sections.length - 1 ? '' : ' disabled'}>Down</button><button type="button" data-act="copy" data-arg="${i}">Duplicate</button><button type="button" data-act="drop" data-arg="${i}">Delete</button></div>
-      ${field(`${p}.on`, 'Show this section', 'check')}${field(`${p}.title`, 'Heading')}${field(`${p}.text`, s.type === 'faq' ? 'Questions: question on one line, answer below, blank line between' : 'Text', 'area', s.type === 'faq' ? 9 : 3)}
-      ${SECTION_FIELDS[s.type].map(([f, l, kind, o]) => (kind === 'cat' ? field(`${p}.${f}`, l, 'select', [['', 'All listings'], ...categories(store).map((c) => [c, c])]) : field(`${p}.${f}`, l, kind, o))).join('')}
-      ${field(`${p}.tone`, 'Background', 'select', [['plain', 'Page'], ['soft', 'Tile'], ['dark', 'Inverted'], ['accent', 'Button colour']])}${field(`${p}.nav`, 'Menu link (blank for none)')}</details>`;
-  }).join('')}<h3>Add a section</h3><div class="row">${Object.entries(TYPES).map(([t, n]) => `<button type="button" data-act="add" data-arg="${t}">${n}</button>`).join('')}</div>`,
-
-  listings: () => `<h3>Import from Etsy</h3><p>In Etsy, open Shop Manager, Settings, Options, Download Data, and download your listings as a CSV. Then choose that file here. Importing again updates prices and photos and keeps your choices.</p>
-    <label class="b main">Choose Etsy CSV<input type="file" accept=".csv,text/csv" data-csv hidden></label>
-    <h3>${store.listings.length} listings</h3><div class="row"><button type="button" data-act="new">Add a listing</button></div><datalist id="cats">${categories(store).map((c) => `<option value="${esc(c)}">`).join('')}</datalist>
-    ${store.listings.map((l, i) => {
-      const p = `listings.${i}`, k = `l:${l.id}`, open = opened.has(k);
-      return `<details data-key="${k}"${open ? ' open' : ''}><summary><span>${esc(l.title || 'Untitled')}</span><small>${[l.hidden && 'hidden', l.featured && 'featured'].filter(Boolean).join(', ')}</small></summary>${open ? `
-      ${field(`${p}.featured`, 'Feature on the home page', 'check')}${field(`${p}.hidden`, 'Hide from the site', 'check')}
-      ${field(`${p}.title`, 'Title')}${field(`${p}.price`, 'Price', 'number', 0.01)}${field(`${p}.currency`, 'Currency code')}${field(`${p}.quantity`, 'In stock', 'number')}${field(`${p}.category`, 'Collection', 'text', 'cats')}${field(`${p}.description`, 'Description', 'area', 6)}
-      ${field(`${p}.url`, 'Etsy listing link')}${field(`${p}.buyUrl`, 'Own checkout link (replaces Etsy, for example a Stripe payment link)')}
-      <div class="f"><span>Photos</span><div class="photos">${l.images.map((u, n) => `<button type="button" data-act="unphoto" data-arg="${i}.${n}" aria-label="Remove photo ${n + 1}"><img src="${esc(image(u))}" alt=""><b>Remove</b></button>`).join('')}</div><label class="b">Add photo<input type="file" accept="image/*" data-image="${p}.images.${l.images.length}" hidden></label></div>
-      <div class="row"><button type="button" data-act="lup" data-arg="${i}"${i ? '' : ' disabled'}>Up</button><button type="button" data-act="ldown" data-arg="${i}"${i < store.listings.length - 1 ? '' : ' disabled'}>Down</button><button type="button" data-act="ldrop" data-arg="${i}">Delete</button></div>` : ''}</details>`;
-    }).join('')}`,
-
-  publish: () => `<h3>Publish your website</h3>${store.listings.some((l) => l.source === 'sample' && !l.hidden) ? '<p class="warn">Your shop still shows sample listings. Import yours before you publish.</p>' : ''}
-    <p>Download your site as one file, index.html, and upload it to any web host. Visitors need your login to open these settings. To edit the site later, log in at the bottom right of the page, make changes, and upload the new file.</p>
-    <div class="row"><button type="button" class="main" data-act="site">Download website</button><button type="button" data-act="copyhtml">Copy website code</button></div>
-    <h3>Backup</h3><p>Drafts live only in this browser. Keep a backup to continue on another computer.</p>
-    <div class="row"><button type="button" data-act="backup">Download backup</button><label class="b">Open backup<input type="file" accept=".json,application/json" data-restore hidden></label><button type="button" data-act="reset">Start over</button></div>`,
-
-  account: () => `<h3>Your login</h3><p>It hides these settings from visitors. Changes show on your live site only after you upload the new file to your web host, so your host account is what protects the site. Your password is stored scrambled inside the page: use one you use nowhere else.</p>
-    <p>A new login reaches your live site the next time you upload it.</p>
-    <div class="row"><button type="button" data-act="newlogin">Change login</button><button type="button" data-act="logout">Log out</button></div>`,
-};
-const TAB_NAMES = { design: 'Design', home: 'Home page', listings: 'Listings', publish: 'Publish', account: 'Account' };
+function makeEditable() {
+  site.querySelectorAll('[data-edit]').forEach((el) => {
+    try { el.contentEditable = 'plaintext-only'; } catch { el.contentEditable = 'true'; }
+    el.setAttribute('role', 'textbox');
+    el.setAttribute('aria-label', el.dataset.edit === 'title' ? 'Heading' : 'Text');
+  });
+}
+site.addEventListener('input', (e) => {
+  const el = e.target.closest('[data-edit]');
+  const base = el && (el.closest('.pagehead') ? `pages.${page}` : sectionPath(el.closest('section').id));
+  if (!base) return;
+  const path = `${base}.${el.dataset.edit}`;
+  const text = el.innerText.replace(/\u00a0/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+  // No redraw: it would move the cursor.
+  change(() => put(path, el.dataset.edit === 'title' ? text.replace(/\s*\n\s*/g, ' ') : text), path, false);
+  const twin = document.getElementById(`f-${path.replace(/\./g, '-')}`);
+  if (twin) twin.value = at(path);
+});
+site.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && e.target.dataset?.edit === 'title') { e.preventDefault(); e.target.blur(); }
+});
+// Choosing a section on the page opens its settings.
+site.addEventListener('click', (e) => {
+  if (!editing || tab !== 'pages' || e.target.closest('a,button,input,select')) return;
+  const id = e.target.closest('main > section[id]')?.id;
+  if (!id || opened.has(`s:${id}`)) return;
+  showSection(id);
+  drawPanel();
+  $(`[data-key="s:${CSS.escape(id)}"]`, panel)?.scrollIntoView({ block: 'nearest' });
+});
+function showSection(id) {
+  for (const k of [...opened]) if (k.startsWith('s:')) opened.delete(k);
+  opened.add(`s:${id}`);
+}
 
 const refreshBar = () => {
   if (!editing) return;
@@ -201,15 +172,16 @@ const refreshBar = () => {
   $('[data-act=redo]', panel).disabled = !future.length;
   $('#status').textContent = status;
 };
+const view = () => ({ store, original, opened, page, query: listQuery });
 function drawPanel() {
   if (!editing) {
     panel.innerHTML = `<button type="button" class="open" data-act="open">${loggedIn() ? 'Settings' : 'Log in'}</button>`;
     return;
   }
+  if (!store.pages[page]) page = -1;
   const top = $('.body', panel)?.scrollTop ?? 0;
-  panel.innerHTML = `<aside aria-label="Settings"><div class="bar"><strong>Settings</strong><button type="button" data-act="undo">Undo</button><button type="button" data-act="redo">Redo</button><button type="button" class="wide" data-act="phone" aria-pressed="${phone}">Phone view</button><button type="button" data-act="close">Close</button></div>
-    <div class="tabs">${Object.entries(TAB_NAMES).map(([k, n]) => `<button type="button" data-act="tab" data-arg="${k}" aria-pressed="${k === tab}">${n}</button>`).join('')}</div>
-    <div class="body">${olderDraft ? '<p class="warn">You have an older unpublished draft in this browser. <button type="button" data-act="olddraft">Open it</button></p>' : ''}${TABS[tab]()}</div><p id="status" role="status"></p></aside>`;
+  panel.innerHTML = `<aside aria-label="Settings"><div class="bar">${tab === 'home' ? '<strong>Settings</strong>' : '<button type="button" class="back" data-act="tab" data-arg="home">Settings</button>'}<button type="button" data-act="undo">Undo</button><button type="button" data-act="redo">Redo</button><button type="button" class="wide" data-act="phone" aria-pressed="${phone}">Phone</button><button type="button" data-act="close">Close</button></div>
+    <div class="body">${tab === 'home' ? '' : `<h2>${SCREENS[tab][0]}</h2>`}${olderDraft ? '<p class="warn">You have an older unpublished draft in this browser. <button type="button" data-act="olddraft">Open it</button></p>' : ''}${screen(tab, view())}</div><p id="status" role="status"></p></aside>`;
   $('.body', panel).scrollTop = top;
   refreshBar();
 }
@@ -267,14 +239,35 @@ function openEditor() {
 }
 
 const move = (list, i, by) => list.splice(i + by, 0, ...list.splice(i, 1));
+const secs = () => store.pages[page]?.sections ?? store.sections;
+const newSection = (type, more = {}) => ({
+  ...SECTION_DEFAULTS, id: freshId(type, allSections(store).flat()), type, on: true, title: TYPES[type], count: type === 'spotlight' ? 2 : 6,
+  items: type === 'columns' ? [1, 2, 3].map((n) => ({ title: `Point ${n}`, text: 'Say something about it here.' })) : [], ...more,
+});
+const PAGES = {
+  blank: ['New page', () => []],
+  about: ['About', () => [newSection('media', { title: 'Our story', text: 'Tell people who you are and how you make things.' })]],
+  questions: ['Questions', () => [newSection('faq', { title: '', text: 'How do I order?\nChoose a listing and press the buy button. You check out on Etsy.\n\nYour next question\nWrite the answer here.' })]],
+  contact: ['Contact', () => [newSection('contact', { title: 'Get in touch', text: '' })]],
+  policies: ['Policies', () => [newSection('faq', { title: '', text: 'Shipping\nWrite your shipping times here.\n\nReturns\nWrite your return policy here.' })]],
+};
 const freshId = (base, list) => { let id = base, n = 2; while (list.some((x) => x.id === id)) id = `${base}-${n++}`; return id; };
-const download = (name, type, text) => {
+// Inside Claude's preview a page saves files through Claude; anywhere else the browser does it.
+let saver = null;
+Promise.resolve(window.claude?.use?.('downloads')).then((d) => { saver = d ?? null; }, () => {});
+const download = async (name, type, text) => {
+  if (saver) {
+    try { await saver.save({ filename: name, data: text }); say(`${name} saved`); } catch { say('The file was not saved.'); }
+    return;
+  }
+  say(`${name} created. If no download started, open your site in a browser and try again.`);
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([text], { type }));
   a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
 };
+const reveal = (id) => document.getElementById(id)?.scrollIntoView({ block: 'center' });
 const siteHtml = () => buildHtml({ store: { ...store, published: true }, css, js });
 
 const ACTIONS = {
@@ -283,22 +276,55 @@ const ACTIONS = {
   newlogin: () => { const d = $('dialog', panel); if (d) { d.close(); d.remove(); } askLogin(true); },
   logout: () => { remember(''); ACTIONS.close(); if (store.published) { store = clone(original); draw(); } },
   wall: () => change(() => { store.theme.wallpaper = original.theme.wallpaper; }),
-  close: () => { editing = phone = false; document.body.classList.remove('editing', 'phone'); drawPanel(); },
+  close: () => { editing = phone = false; document.body.classList.remove('editing', 'phone'); drawPanel(); draw(); },
   tab: (t) => { tab = t; drawPanel(); $('.body', panel).scrollTop = 0; },
+  page: (i) => { page = +i; location.hash = store.pages[page] ? `page-${store.pages[page].id}` : 'home'; drawPanel(); },
   undo: () => travel(past, future),
   redo: () => travel(future, past),
   phone: () => { phone = !phone; document.body.classList.toggle('phone', phone); drawPanel(); },
-  palette: (n) => change(() => { const [background, surface, text, accent] = PALETTES[n]; Object.assign(store.theme, { background, surface, text, accent }); }),
-  clear: (p) => change(() => put(p, '')),
-  up: (i) => change(() => move(store.sections, +i, -1)),
-  down: (i) => change(() => move(store.sections, +i, 1)),
-  drop: (i) => change(() => store.sections.splice(+i, 1)),
-  copy: (i) => change(() => store.sections.splice(+i + 1, 0, { ...clone(store.sections[i]), id: freshId(store.sections[i].type, store.sections), nav: '' })),
-  add: (type) => change(() => {
-    const id = freshId(type, store.sections);
-    opened.add(`s:${id}`);
-    store.sections.push({ id, type, on: true, tone: 'plain', title: TYPES[type], text: '', count: type === 'spotlight' ? 2 : 6 });
+  palette: (n) => change(() => {
+    const [background, surface, text, accent] = PALETTES[n] ?? store.palettes[n.split(' ')[1] - 1];
+    Object.assign(store.theme, { background, surface, text, accent });
   }),
+  savepalette: () => change(() => { const t = store.theme; store.palettes.push([t.background, t.surface, t.text, t.accent]); }),
+  droppalette: () => change(() => store.palettes.pop()),
+  clear: (p) => change(() => put(p, '')),
+  up: (i) => change(() => move(secs(), +i, -1)),
+  down: (i) => change(() => move(secs(), +i, 1)),
+  drop: (i) => change(() => secs().splice(+i, 1)),
+  copy: (i) => change(() => { const s = clone(secs()[i]); secs().splice(+i + 1, 0, { ...s, id: freshId(s.type, allSections(store).flat()), nav: '' }); }),
+  add: (type) => {
+    const s = newSection(type);
+    // After the section that is open, or at the end.
+    const after = secs().findIndex((x) => opened.has(`s:${x.id}`));
+    showSection(s.id);
+    change(() => secs().splice(after < 0 ? secs().length : after + 1, 0, s));
+    reveal(s.id);
+    $(`[data-key="s:${s.id}"]`, panel).scrollIntoView();
+  },
+  addpage: (kind) => {
+    const [title, make] = PAGES[kind];
+    change(() => { store.pages.push({ id: freshId(kind === 'blank' ? 'new' : kind, store.pages), title, nav: true, sections: make() }); });
+    ACTIONS.page(store.pages.length - 1);
+    $('.body', panel).scrollTop = 0;
+  },
+  pageup: () => { change(() => { move(store.pages, page, -1); page--; }); },
+  pagedrop: () => { change(() => { store.pages.splice(page, 1); page = -1; }); location.hash = 'home'; },
+  itemadd: (i) => change(() => secs()[i].items.push({})),
+  itemdrop: (a) => change(() => { const [i, n] = a.split('.'); secs()[i].items.splice(+n, 1); }),
+  itemup: (a) => change(() => { const [i, n] = a.split('.'); move(secs()[i].items, +n, -1); }),
+  menuadd: () => change(() => store.menu.push({ label: 'New link', url: '#shop' })),
+  menudrop: (i) => change(() => store.menu.splice(+i, 1)),
+  menuup: (i) => change(() => move(store.menu, +i, -1)),
+  bulk: (what) => {
+    const q = listQuery.trim().toLowerCase(), category = $('#bulk-cat').value.trim();
+    const hit = (l) => `${l.title} ${l.category}`.toLowerCase().includes(q);
+    const set = { category: { category }, feature: { featured: true }, unfeature: { featured: false }, hide: { hidden: true }, show: { hidden: false } }[what];
+    const list = store.listings.filter(hit);
+    change(() => list.forEach((l) => Object.assign(l, set)));
+    say(`Changed ${list.length} listings`);
+  },
+  cover: (a) => change(() => { const [i, n] = a.split('.'); const pics = store.listings[i].images; pics.unshift(...pics.splice(+n, 1)); }),
   new: () => change(() => {
     const id = freshId('item', store.listings);
     opened.add(`l:${id}`);
@@ -308,9 +334,9 @@ const ACTIONS = {
   ldown: (i) => change(() => move(store.listings, +i, 1)),
   ldrop: (i) => change(() => store.listings.splice(+i, 1)),
   unphoto: (a) => change(() => { const [i, n] = a.split('.'); store.listings[i].images.splice(+n, 1); }),
-  site: () => { download('index.html', 'text/html', siteHtml()); say('Website file created. If no download started, use Copy website code.'); },
+  site: () => { download('index.html', 'text/html', siteHtml()); },
   copyhtml: () => navigator.clipboard.writeText(siteHtml()).then(() => say('Copied. Save it as index.html.'), () => say('Copying was blocked. Use Download website.')),
-  backup: () => { download('store.json', 'application/json', JSON.stringify({ ...store, auth: undefined }, null, 2)); say('Backup file created.'); },
+  backup: () => { download('store.json', 'application/json', JSON.stringify({ ...store, auth: undefined }, null, 2)); },
   reset: () => change(() => { store = { ...clone(original), auth: store.auth }; }),
   olddraft: () => { const d = olderDraft; olderDraft = null; change(() => { store = { ...d, published: original.published, auth: store.auth }; }); },
 };
@@ -320,7 +346,10 @@ const shrink = async (file) => {
   const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
   const c = Object.assign(document.createElement('canvas'), { width: Math.round(bmp.width * k), height: Math.round(bmp.height * k) });
   c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
-  return c.toDataURL('image/webp', 0.82);
+  const out = c.toDataURL('image/webp', 0.82);
+  if (out.startsWith('data:image/webp')) return out;
+  // Safari cannot write WebP and hands back a PNG. Keep that only for small pictures, such as logos with clear areas.
+  return file.type === 'image/png' && out.length < 400000 ? out : c.toDataURL('image/jpeg', 0.82);
 };
 
 panel.addEventListener('click', (e) => {
@@ -328,6 +357,7 @@ panel.addEventListener('click', (e) => {
   if (b) ACTIONS[b.dataset.act](b.dataset.arg);
 });
 panel.addEventListener('input', (e) => {
+  if (e.target.id === 'list-search') { listQuery = e.target.value; $('#list').innerHTML = screen('list', view()); return; }
   const { path } = e.target.dataset;
   if (!path) return;
   const v = e.target.type === 'checkbox' ? e.target.checked
@@ -338,13 +368,20 @@ panel.addEventListener('input', (e) => {
     const l = /^listings\.(\d+)\.(title|price|description|url|buyUrl)$/.exec(path);
     if (l && store.listings[l[1]].source === 'sample') store.listings[l[1]].source = 'manual';
   }, path);
-  const label = /\.title$/.test(path) && $('summary span', e.target.closest('details'));
+  // A new background gets readable text; the owner can still choose another color.
+  if (/\.bg$/.test(path)) {
+    const ink = path.replace(/bg$/, 'ink'), twin = document.getElementById(`f-${ink.replace(/\./g, '-')}`);
+    put(ink, textOn(v)); save(); draw();
+    if (twin) twin.value = at(ink);
+  }
+  if (/^pages\.\d+\.title$/.test(path)) $('.chipset .on', panel).textContent = v || 'Untitled';
+  const label = /\.title$/.test(path) && !/items/.test(path) && e.target.closest('details')?.querySelector('summary span');
   if (label) label.textContent = v || 'Untitled';
 });
 panel.addEventListener('change', async (e) => {
   const { dataset: d, files } = e.target;
-  // Only after checkboxes: redrawing when a text field loses focus would swallow the click that took it.
-  if (d.path && e.target.type === 'checkbox') drawPanel();
+  // Only after checkboxes and menus: redrawing when a text field loses focus would swallow the click that took it.
+  if (d.path && (e.target.type === 'checkbox' || e.target.tagName === 'SELECT')) drawPanel();
   const file = files?.[0];
   if (!file) return;
   try {
@@ -365,7 +402,8 @@ panel.addEventListener('toggle', (e) => {
   const k = e.target.dataset?.key;
   if (!k || e.target.open === opened.has(k)) return;
   if (e.target.open) opened.add(k); else opened.delete(k);
-  if (k.startsWith('l:')) drawPanel(); // listing fields are only built while open
+  if (/^[sl]:/.test(k)) drawPanel(); // fields are only built while open
+  if (e.target.open && k.startsWith('s:')) reveal(k.slice(2));
 }, true);
 
 if (!store.published) loadDraft();

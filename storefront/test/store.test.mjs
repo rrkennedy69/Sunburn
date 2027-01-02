@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { parseCsv, listingsFromCsv, mergeListings, findListings, checkout, money, textOn, decode, makeLogin, checkLogin } from '../src/store.js';
-import { renderSite, themeStyle, buildHtml } from '../src/render.js';
+import { parseCsv, listingsFromCsv, mergeListings, findListings, checkout, money, textOn, decode, makeLogin, checkLogin, checkStore, videoOf, anyLink } from '../src/store.js';
+import { renderSite, themeStyle, buildHtml, customCss } from '../src/render.js';
 import { build } from '../build.mjs';
 import { fetchListings } from '../sync-etsy.mjs';
 
@@ -75,6 +75,48 @@ test('shop background is drawn once, and only from a safe picture', () => {
   assert.equal(buildHtml({ store: s, css: '', js: '' }).split('base64,AAAA').length, 2);
   s.theme.wallpaper = 'javascript:1';
   assert.ok(!renderSite(s).includes('class="wall"'));
+});
+
+test('a backup from the first version opens with every new setting filled in', () => {
+  const old = base();
+  ['pages', 'menu', 'palettes'].forEach((k) => delete old[k]);
+  const s = checkStore(old);
+  assert.deepEqual([s.pages, s.menu, s.palettes], [[], [], []]);
+  assert.equal(s.shop.showPrices, true);
+  assert.equal(s.sections[0].align, '');
+  assert.equal(s.sections[0].title, 'Close Quarter Printing');
+});
+
+test('added pages and every section type render', () => {
+  const s = checkStore(base());
+  const types = ['hero', 'spotlight', 'products', 'collections', 'media', 'text', 'columns', 'gallery', 'video', 'quotes', 'faq', 'contact', 'etsy'];
+  s.pages.push({ id: 'all', title: 'All', nav: true, sections: types.map((type) => ({ id: `x-${type}`, type, on: true, title: 'T', text: 'Q\nA', items: [{ text: 'a', image: 'art:1' }] })) });
+  checkStore(s);
+  const html = renderSite(s, 'page-all');
+  types.forEach((t) => assert.ok(html.includes(`id="x-${t}"`), t));
+  assert.ok(renderSite(s).includes('href="#page-all"'));
+  assert.ok(renderSite(s, 'page-nope').includes('That page is gone'));
+});
+
+test('owner links, videos and CSS are limited to safe forms', () => {
+  assert.equal(anyLink('#page-about'), '#page-about');
+  assert.equal(anyLink('javascript:alert(1)'), '');
+  assert.equal(videoOf('https://www.youtube.com/watch?v=abcdefghijk').frame, 'https://www.youtube-nocookie.com/embed/abcdefghijk');
+  assert.equal(videoOf('https://vimeo.com/12345').frame, 'https://player.vimeo.com/video/12345');
+  assert.equal(videoOf('https://evil.example/x'), null);
+  const s = base();
+  s.theme.css = '</style><script>1</script>';
+  assert.ok(!/<\/style|<\/script/.test(customCss(s)));
+});
+
+test('shop options change what visitors see', () => {
+  const s = checkStore(base());
+  s.listings[0].quantity = 0;
+  s.listings[1].badge = 'New';
+  Object.assign(s.shop, { showPrices: false, hideSold: true, showSearch: false });
+  const html = renderSite(s, 'shop');
+  assert.ok(!html.includes('$38.00') && !html.includes('Ember') && !html.includes('shop-search'));
+  assert.ok(html.includes('>New</b>'));
 });
 
 test('button text contrasts with the accent', () => {

@@ -15,9 +15,11 @@ file: `site/index.html`.
    checkout choices stay. Etsy's CSV has no listing links or shop sections, so
    buy buttons search your shop for the title until you add a link or run the
    API sync below.
-3. **Design** and **Home page**: change colours, the shop background picture, fonts,
-   glass, text, photos and sections. Every change can be undone.
-4. **Publish**: download the website and upload `index.html` to any static host
+3. Edit text by tapping it on the page. Everything else is in the settings menu:
+   pages and sections, colors and background, fonts, layout and glass, menu and
+   footer, shop options, search and sharing, and custom CSS. Every change can be
+   undone.
+4. **Publish and backup**: download the website and upload `index.html` to any static host
    (Cloudflare Pages, Netlify, GitHub Pages, your own).
 
 To edit the published site, log in on it, change it, and upload the new download.
@@ -31,12 +33,12 @@ edit stays in the editor's own browser until the file is uploaded. The account a
 your web host is what protects the site. It is not a login for customers.
 
 Forgot it? Open your own copy of `site/index.html`, choose **Make a new login**,
-open your backup under Publish, and upload the site again. Backups leave the login out.
+open your backup under Publish and backup, and upload the site again. Backups leave the login out.
 
 ### Background picture
 
-`assets/shop-background.webp` is the default. Upload another under **Design >
-Shop background**. The supplied picture shows faint Unsplash watermarks, so
+`assets/shop-background.webp` is the default. Upload another under **Colors and
+background**. The supplied picture shows faint Unsplash watermarks, so
 replace it with the licensed download before launch.
 
 Drafts live in one browser. Use **Download backup** to keep or move them.
@@ -67,6 +69,7 @@ to match.
 | Command | Does |
 | --- | --- |
 | `npm run build` | Builds `site/index.html` from `src/` and `store.json` |
+| `node test/browser.cjs` | Drives the built site in headless Chromium (needs Playwright) |
 | `npm test` | Tests import, merging, checkout links, escaping and the sync |
 
 Commit `site/index.html` after a build; a test checks that it is current.
