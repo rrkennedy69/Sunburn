@@ -163,8 +163,10 @@ export const hashLogin = async (user, password, salt) => {
 };
 export const makeLogin = async (user, password) => {
   const salt = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
-  return { salt, hash: await hashLogin(user, password, salt) };
+  return { salt, hash: await hashLogin(user, password, salt), at: Date.now() };
 };
+/** The login that was set last: the one built into the page, or one changed in this browser since. */
+export const newerLogin = (a, b) => ((b?.at ?? 0) > (a?.at ?? 0) ? b : a ?? b);
 export const checkLogin = async (auth, user, password) => (await hashLogin(user, password, auth.salt)) === auth.hash;
 
 /** A link to a YouTube or Vimeo page, or to a video file, as something a page can play. */

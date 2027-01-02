@@ -163,7 +163,7 @@ export const screen = (name, c) => {
       <div class="row">${btn('backup', 'Download backup')}<label class="b">Open backup<input type="file" accept=".json,application/json" data-restore hidden></label>${btn('reset', 'Start over')}</div>`,
 
     account: () => `<p>Your login hides these settings from visitors. Changes show on your live site only after you upload the new file to your web host, so your host account is what protects the site. Your password is stored scrambled inside the page: use one you use nowhere else.</p>
-      <p>A new login reaches your live site the next time you upload it.</p>
-      <div class="row">${btn('newlogin', 'Change login')}${btn('logout', 'Log out')}</div>`,
+      <p>You stay logged in on this browser until you log out. Log out on a shared computer.</p><p>Change login sets a new username and password. It reaches your live site the next time you upload it.</p>
+      <div class="row">${btn('newlogin', 'Change username and password')}${btn('logout', 'Log out')}</div>`,
   }[name]();
 };

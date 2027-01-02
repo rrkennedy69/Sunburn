@@ -1,5 +1,6 @@
 // Puts the styles, script and store data into one file: site/index.html.
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+// With a login.json (never committed), also writes dist/index.html with that login built in.
+import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { buildHtml } from './src/render.js';
 import { checkStore } from './src/store.js';
 
@@ -17,10 +18,15 @@ const load = () => {
   return store;
 };
 
-export const build = () => buildHtml({ store: load(), css: read('src/styles.css'), js: bundle() });
+export const build = (auth) => buildHtml({ store: { ...load(), auth }, css: read('src/styles.css'), js: bundle() });
 
 if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
   mkdirSync(new URL('site/', import.meta.url), { recursive: true });
   writeFileSync(new URL('site/index.html', import.meta.url), build());
   console.log('Built storefront/site/index.html');
+  if (existsSync(new URL('login.json', import.meta.url))) {
+    mkdirSync(new URL('dist/', import.meta.url), { recursive: true });
+    writeFileSync(new URL('dist/index.html', import.meta.url), build(JSON.parse(read('login.json'))));
+    console.log('Built storefront/dist/index.html with your login');
+  }
 }

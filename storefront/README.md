@@ -8,7 +8,8 @@ file: `site/index.html`.
 ## Use it
 
 1. Open `site/index.html` in a browser and press **Log in** at the bottom
-   right. The first time, you choose the username and password.
+   right. The first time, a copy without a
+   login asks you to create one. Change the username and password under Settings > Account. You stay logged in on that browser until you log out.
 2. **Listings**: in Etsy, go to Shop Manager > Settings > Options > Download
    Data, download your listings as a CSV, and choose that file. Importing again
    updates prices, text and photos. Your featured, hidden, collection and
@@ -31,6 +32,10 @@ slow hash of the login is part of the published page, so use a password you use
 nowhere else. Nobody can change the live site through the settings, because every
 edit stays in the editor's own browser until the file is uploaded. The account at
 your web host is what protects the site. It is not a login for customers.
+
+The login is never committed, because this repository is public. `npm run build`
+puts the one in `login.json` (ignored by git) into `dist/index.html`; `site/index.html`
+has none and asks you to create one.
 
 Forgot it? Open your own copy of `site/index.html`, choose **Make a new login**,
 open your backup under Publish and backup, and upload the site again. Backups leave the login out.

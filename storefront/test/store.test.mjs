@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { parseCsv, listingsFromCsv, mergeListings, findListings, checkout, money, textOn, decode, makeLogin, checkLogin, checkStore, videoOf, anyLink } from '../src/store.js';
+import { parseCsv, listingsFromCsv, mergeListings, findListings, checkout, money, textOn, decode, makeLogin, checkLogin, newerLogin, checkStore, videoOf, anyLink } from '../src/store.js';
 import { renderSite, themeStyle, buildHtml, customCss, siteClass } from '../src/render.js';
 import { build } from '../build.mjs';
 import { fetchListings } from '../sync-etsy.mjs';
@@ -66,6 +66,12 @@ test('login accepts only the right name and password, and stores neither', async
   assert.ok(!await checkLogin(auth, 'owner', 'correct horsf'));
   assert.ok(!await checkLogin(auth, 'other', 'correct horse'));
   assert.ok(!/owner|horse/i.test(JSON.stringify(auth)));
+});
+
+test('a login changed later beats the built-in one, and one without a date never does', () => {
+  assert.deepEqual(newerLogin({ hash: 'built-in', at: 5 }, { hash: 'changed', at: 9 }).hash, 'changed');
+  assert.deepEqual(newerLogin({ hash: 'built-in', at: 5 }, { hash: 'old draft' }).hash, 'built-in');
+  assert.deepEqual(newerLogin(undefined, { hash: 'draft' }).hash, 'draft');
 });
 
 test('shop background is drawn once, and only from a safe picture', () => {

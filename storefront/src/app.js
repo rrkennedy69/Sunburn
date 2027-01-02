@@ -1,5 +1,5 @@
 // Browser entry: routing, the owner login, and the settings panel behind it.
-import { makeLogin, checkLogin, findListings, listingsFromCsv, mergeListings, checkStore, allSections, textOn, SECTION_DEFAULTS } from './store.js';
+import { makeLogin, checkLogin, newerLogin, findListings, listingsFromCsv, mergeListings, checkStore, allSections, textOn, SECTION_DEFAULTS } from './store.js';
 import { fontHref, themeStyle, siteClass, glassOf, customCss, grid, findPage, renderSite, buildHtml } from './render.js';
 import { PALETTES, TYPES, SCREENS, screen } from './panel.js';
 
@@ -21,7 +21,7 @@ const readDraft = () => { try { return checkStore(JSON.parse(localStorage.getIte
 const loadDraft = () => {
   const d = readDraft();
   if (!d) return;
-  const auth = original.auth ?? d.auth;
+  const auth = newerLogin(original.auth, d.auth);
   if ((d.updated ?? 0) >= (original.updated ?? 0)) store = { ...d, published: original.published, auth };
   else { olderDraft = d; store.auth = auth; }
 };
@@ -189,11 +189,12 @@ function drawPanel() {
 // ---- Login ----
 const SESSION = 'storefront-session';
 let session = '';
-try { session = sessionStorage.getItem(SESSION) ?? ''; } catch { /* storage is off: the login lasts until reload */ }
-function loggedIn() { return Boolean(store.auth && session === store.auth.hash); }
+// Kept until the owner logs out, so a reload or a new version of the site does not ask again.
+try { session = localStorage.getItem(SESSION) ?? ''; } catch { /* storage is off: the login lasts until reload */ }
+function loggedIn() { return Boolean(session && [store.auth?.hash, original.auth?.hash].includes(session)); }
 const remember = (hash) => {
   session = hash;
-  try { sessionStorage.setItem(SESSION, hash); } catch { /* see above */ }
+  try { localStorage.setItem(SESSION, hash); } catch { /* see above */ }
 };
 function enter() { if (loggedIn()) openEditor(); else askLogin(!store.auth); }
 function askLogin(create) {

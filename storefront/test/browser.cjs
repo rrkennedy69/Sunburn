@@ -1,4 +1,4 @@
-// Drives the built site headlessly: node test/browser.cjs [folder for screenshots]
+// Drives the built site headlessly: node test/browser.cjs [folder for screenshots] [site file]
 // Needs Playwright and its Chromium. Not part of npm test.
 const assert = require('node:assert/strict');
 const path = require('node:path');
@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const { chromium } = require('playwright');
 
-const site = `file://${path.resolve(__dirname, '../site/index.html')}`;
+const site = `file://${path.resolve(process.argv[3] ?? path.join(__dirname, '../site/index.html'))}`;
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'storefront-'));
 const shots = process.argv[2];
 
@@ -26,7 +26,15 @@ const shots = process.argv[2];
 
   await p.goto(site);
   assert.equal(await p.locator('[contenteditable]').count(), 0, 'visitors cannot edit text');
-  await act('open'); await login(p); await shot('menu');
+  // Make a login, replacing a built-in one if there is one, and stay logged in after a reload.
+  await act('open');
+  if (await p.textContent('#login-title') === 'Log in') await act('newlogin'); await login(p); await shot('menu');
+  await p.reload();
+  assert.equal(await p.textContent('#editor .open'), 'Settings');
+  await act('open'); await pane('account'); await act('logout');
+  await p.reload();
+  assert.equal(await p.textContent('#editor .open'), 'Log in');
+  await act('open'); await login(p);
 
   // Type on the page; undo brings the text back.
   await p.fill('#hero h1', 'Made up close');
