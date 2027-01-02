@@ -1,8 +1,10 @@
 // Browser entry: routing, the owner login, and the settings panel behind it.
 import { makeLogin, checkLogin, newerLogin, findListings, listingsFromCsv, mergeListings, checkStore, allSections, textOn, SECTION_DEFAULTS } from './store.js';
 import { fontHref, themeStyle, siteClass, glassOf, customCss, grid, findPage, renderSite, buildHtml } from './render.js';
-import { lensMap, lensFilter } from './glass.js';
+import { startGlass } from './lens.js';
 import { PALETTES, TYPES, SCREENS, screen } from './panel.js';
+import { LOOKS, STEPS, stepOf, routeOf, arrange, answersText, describe } from './builder.js';
+import { themeFiles, productsCsv, partsOf, shopifyWording, zip } from './shopify.js';
 
 const $ = (q, el = document) => el.querySelector(q);
 const site = $('#site'), panel = $('#editor');
@@ -39,139 +41,12 @@ const draw = () => {
   const href = fontHref(store);
   if ($('#font').getAttribute('href') !== href) $('#font').href = href;
   document.title = store.shop.seoTitle || store.shop.name;
-  lenses();
+  panes.draw();
   if (editing) makeEditable();
 };
 
-// ---- Liquid Glass ----
-// Chromium can bend the live page behind an element (an SVG filter as its backdrop). Safari and
-// Firefox cannot, so there each pane holds a copy of what is behind it, kept in line while
-// scrolling, and the same filter bends the copy.
-const canBend = /Chrome\//.test(navigator.userAgent);
-const reduceGlass = matchMedia('(prefers-reduced-transparency: reduce)');
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
-const maps = new Map();
-const mapFor = (w, h, r, rim) => {
-  const key = [w, h, r, rim].join();
-  if (!maps.has(key)) {
-    const c = Object.assign(document.createElement('canvas'), { width: w, height: h });
-    c.getContext('2d').putImageData(new ImageData(lensMap(w, h, r, rim), w, h), 0, 0);
-    if (maps.size > 60) maps.clear();
-    maps.set(key, c.toDataURL());
-  }
-  return maps.get(key);
-};
-
-// What lies behind a pane, for browsers that need a copy of it.
-const behind = (el) => {
-  const wall = $(':scope > .wall', site);
-  if (el.matches('.bar, .buybar, .filters')) return [wall, $(':scope > main', site)];
-  if (el.matches('.copy')) return [$('.pic img', el.parentElement)];
-  if (el.matches('.badge')) return [$('img', el.parentElement)];
-  return el.closest('.t-plain, .t-soft') ? [wall] : [];
-};
-const mirrors = new Map();
-const copyOf = (src) => {
-  const c = src.cloneNode(true);
-  c.querySelectorAll('.refract, iframe, video, .filters, .buybar').forEach((x) => (x.matches('.filters, .buybar') ? (x.style.visibility = 'hidden') : x.remove()));
-  [c, ...c.querySelectorAll('*')].forEach((x) => {
-    ['id', 'data-edit', 'contenteditable', 'data-photo', 'role'].forEach((n) => x.removeAttribute(n));
-    x.style.backdropFilter = 'none';
-  });
-  Object.assign(c.style, { position: 'absolute', left: 0, top: 0, margin: 0, maxWidth: 'none', transition: 'none' });
-  return c;
-};
-const align = (el) => {
-  const m = mirrors.get(el), box = el.getBoundingClientRect();
-  if (!m || box.bottom < -50 || box.top > innerHeight + 50) return;
-  for (const [src, copy] of m.pairs) {
-    const b = src.getBoundingClientRect();
-    Object.assign(copy.style, { width: `${b.width}px`, height: `${b.height}px`, transform: `translate(${b.left - box.left}px,${b.top - box.top}px)` });
-  }
-};
-// Pictures settle after they load, so copies are lined up again when what they copy changes size.
-const sourceSizes = new ResizeObserver(() => soon());
-const mirror = (el, filter) => {
-  const sources = behind(el).filter(Boolean);
-  $(':scope > .refract', el)?.remove();
-  if (!sources.length) return;
-  const pane = document.createElement('div');
-  pane.className = 'refract';
-  pane.inert = true;
-  pane.setAttribute('aria-hidden', 'true');
-  const pairs = sources.map((src) => [src, copyOf(src)]);
-  // The filter goes on an inner layer, so that the pane still trims the result to its rounded shape.
-  // The copies are trimmed inside it: WebKit sizes a filter by everything its element contains, even what is cut off.
-  const lens = document.createElement('div'), trim = document.createElement('div');
-  trim.append(...pairs.map(([, c]) => c));
-  lens.append(trim);
-  lens.style.filter = filter;
-  pane.append(lens);
-  el.prepend(pane);
-  el.classList.add('mirrored');
-  mirrors.set(el, { pairs });
-  sources.forEach((src) => sourceSizes.observe(src));
-  align(el);
-};
-
-const bend = (el) => {
-  const w = Math.round(el.offsetWidth), h = Math.round(el.offsetHeight);
-  if (!w || !h || !el.isConnected) return;
-  const glass = glassOf(store), t = store.theme, strength = Number(t.bend ?? 0.7);
-  const id = el.dataset.lens, r = Math.min(parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0, h / 2);
-  const rim = Math.round(Math.min(34, h * 0.46));
-  let box = document.getElementById(`box-${id}`);
-  if (!box) { box = document.createElement('div'); box.id = `box-${id}`; $('#lenses').append(box); }
-  const map = mapFor(w, h, r, rim);
-  box.innerHTML = lensFilter({ id, map, blur: glass ** 1.9 * 8.4, reach: rim * 1.9 * strength, rainbow: Number(t.rainbow ?? 0.4) });
-  const filter = `url(#${id}) saturate(1.35)`;
-  if (canBend) el.style.backdropFilter = filter;
-  else {
-    mirror(el, filter);
-    repaint(el, box, map);
-  }
-};
-// WebKit draws the filter before its map has loaded and does not draw it again by itself.
-// Once the map is ready, give the filter a new name so that it has to.
-let renamed = 0;
-async function repaint(el, box, map) {
-  const ready = new Image();
-  ready.src = map;
-  await ready.decode().catch(() => {});
-  for (const delay of [30, 250]) {
-    await new Promise((done) => { setTimeout(done, delay); });
-    const f = $('filter', box), lens = $(':scope > .refract > div', el);
-    if (!f || !lens || $('feImage', f).getAttribute('href') !== map) return;
-    f.id = `${el.dataset.lens}-${++renamed}`;
-    lens.style.filter = lens.style.filter.replace(/url\([^)]*\)/, `url(#${f.id})`);
-  }
-}
-const lensSizes = new ResizeObserver((list) => list.forEach((x) => bend(x.target)));
-const lensSeen = new IntersectionObserver((list) => list.forEach((x) => {
-  if (x.isIntersecting) { lensSeen.unobserve(x.target); lensSizes.observe(x.target); }
-}), { rootMargin: '200px' });
-const lenses = () => {
-  lensSizes.disconnect();
-  lensSeen.disconnect();
-  sourceSizes.disconnect();
-  mirrors.clear();
-  $('#lenses').replaceChildren();
-  if (reduceGlass.matches || store.theme.bend === 0) return;
-  site.querySelectorAll('.lens, .filters, .btn.clear, .badge, .chip:not([aria-current])').forEach((el, i) => { el.dataset.lens = `lens-${i}`; lensSeen.observe(el); });
-};
-
-// The highlight turns as the page or the pointer moves, like light on real glass.
-let frame = 0, pointer = 0;
-const relight = () => {
-  frame = 0;
-  for (const el of mirrors.keys()) align(el);
-  if (!reduceMotion.matches) document.documentElement.style.setProperty('--light', `${(-35 + pointer * 70 + scrollY * 0.12).toFixed(1)}deg`);
-};
-function soon() { frame ||= requestAnimationFrame(relight); }
-for (const type of ['load', 'transitionend']) site.addEventListener(type, soon, true);
-addEventListener('scroll', soon, { passive: true });
-addEventListener('resize', soon);
-addEventListener('pointermove', (e) => { pointer = e.clientX / innerWidth - 0.5; soon(); }, { passive: true });
+const panes = startGlass(site, () => ({ glass: glassOf(store), bend: store.theme.bend, rainbow: store.theme.rainbow }));
 
 const go = () => {
   if (route() === 'edit') enter();
@@ -189,9 +64,7 @@ site.addEventListener('input', (e) => {
   else if (e.target.id === 'shop-sort') filters.sort = e.target.value;
   else return;
   $('#results').innerHTML = grid(store, findListings(store, { query: filters.query, sort: filters.sort || store.shop.sort, category: route().slice(5) }));
-  // The results changed behind the glass: refresh its copies and badges, but leave the focused field alone.
-  for (const el of mirrors.keys()) if (el.isConnected) bend(el);
-  $('#results').querySelectorAll('.badge').forEach((el, i) => { el.dataset.lens = `lens-r${i}`; lensSeen.observe(el); });
+  panes.refresh($('#results'));
 });
 const showPhoto = (i) => {
   const g = $('#gallery');
@@ -291,8 +164,9 @@ function drawPanel() {
   }
   if (!store.pages[page]) page = -1;
   const top = $('.body', panel)?.scrollTop ?? 0;
-  panel.innerHTML = `<aside aria-label="Settings"><div class="bar">${tab === 'home' ? '<strong>Settings</strong>' : '<button type="button" class="back" data-act="tab" data-arg="home">Settings</button>'}<button type="button" data-act="undo">Undo</button><button type="button" data-act="redo">Redo</button><button type="button" class="wide" data-act="phone" aria-pressed="${phone}">Phone</button><button type="button" data-act="close">Close</button></div>
-    <div class="body">${tab === 'home' ? '' : `<h2>${SCREENS[tab][0]}</h2>`}${olderDraft ? '<p class="warn">You have an older unpublished draft in this browser. <button type="button" data-act="olddraft">Open it</button></p>' : ''}${screen(tab, view())}</div><p id="status" role="status"></p></aside>`;
+  const guide = tab === 'builder', now = stepOf(store);
+  panel.innerHTML = `<aside aria-label="Settings"${guide ? ' class="guide"' : ''}><div class="bar">${tab === 'home' ? '<strong>Settings</strong>' : '<button type="button" class="back" data-act="tab" data-arg="home">Settings</button>'}<button type="button" data-act="undo">Undo</button><button type="button" data-act="redo">Redo</button><button type="button" class="wide" data-act="phone" aria-pressed="${phone}">Phone</button><button type="button" data-act="close">Close</button></div>
+    <div class="body">${tab === 'home' || guide ? '' : `<h2>${SCREENS[tab][0]}</h2>`}${olderDraft ? '<p class="warn">You have an older unpublished draft in this browser. <button type="button" data-act="olddraft">Open it</button></p>' : ''}${screen(tab, view())}</div>${guide ? `<div class="foot"><button type="button" data-act="step" data-arg="${now - 1}"${now ? '' : ' disabled'}>Back</button>${now < STEPS.length - 1 ? `<button type="button" class="main" data-act="step" data-arg="${now + 1}">Next: ${STEPS[now + 1][1]}</button>` : '<button type="button" class="main" data-act="tab" data-arg="home">Done</button>'}</div>` : ''}<p id="status" role="status"></p></aside>`;
   $('.body', panel).scrollTop = top;
   refreshBar();
 }
@@ -356,10 +230,12 @@ const newSection = (type, more = {}) => ({
   ...SECTION_DEFAULTS, id: freshId(type, allSections(store).flat()), type, on: true, title: TYPES[type], count: type === 'spotlight' ? 2 : 6,
   items: type === 'columns' ? [1, 2, 3].map((n) => ({ title: `Point ${n}`, text: 'Say something about it here.' })) : [], ...more,
 });
+/** A page and a home page section with the same name need only one menu link: the page's. */
+const oneLink = () => store.sections.forEach((s) => { if (store.pages.some((p) => p.nav && p.title === s.nav)) s.nav = ''; });
 const PAGES = {
   blank: ['New page', () => []],
   about: ['About', () => [newSection('media', { title: 'Our story', text: 'Tell people who you are and how you make things.' })]],
-  questions: ['Questions', () => [newSection('faq', { title: '', text: 'How do I order?\nChoose a listing and press the buy button. You check out on Etsy.\n\nYour next question\nWrite the answer here.' })]],
+  questions: ['Questions', () => [newSection('faq', { title: '', text: 'How do I order?\nChoose a listing and press the buy button. Follow the buy button to checkout.\n\nYour next question\nWrite the answer here.' })]],
   contact: ['Contact', () => [newSection('contact', { title: 'Get in touch', text: '' })]],
   policies: ['Policies', () => [newSection('faq', { title: '', text: 'Shipping\nWrite your shipping times here.\n\nReturns\nWrite your return policy here.' })]],
 };
@@ -391,6 +267,42 @@ const ACTIONS = {
   close: () => { editing = phone = false; document.body.classList.remove('editing', 'phone'); drawPanel(); draw(); },
   tab: (t) => { tab = t; drawPanel(); $('.body', panel).scrollTop = 0; },
   page: (i) => { page = +i; location.hash = store.pages[page] ? `page-${store.pages[page].id}` : 'home'; drawPanel(); },
+  builder: () => { ACTIONS.tab('builder'); ACTIONS.step(stepOf(store)); },
+  launch: () => { ACTIONS.tab('builder'); ACTIONS.step(STEPS.length - 1); },
+  // Moving between steps is saved, but is not something to undo.
+  step: (n) => {
+    store.builder.step = Math.min(STEPS.length - 1, Math.max(0, +n));
+    save(); drawPanel();
+    $('.body', panel).scrollTop = 0;
+    if ((route() || 'home') !== routeOf(store)) location.hash = routeOf(store); else scrollTo(0, 0);
+  },
+  look: (n) => change(() => { const l = LOOKS[n]; Object.assign(store.theme, l, { wallpaper: l.wallpaper ? original.theme.wallpaper : '' }); }),
+  arrange: (n) => change(() => { arrange(store, n, newSection); oneLink(); }),
+  homeup: (i) => change(() => move(store.sections, +i, -1)),
+  homedown: (i) => change(() => move(store.sections, +i, 1)),
+  herostart: () => change(() => {
+    const s = store.sections.find((x) => x.type === 'hero');
+    if (s) s.on = true; else store.sections.unshift(newSection('hero', { title: store.shop.name, button: 'Shop' }));
+  }),
+  headline: (t) => change(() => { store.sections.find((s) => s.type === 'hero' && s.on).title = t; }),
+  describe: () => change(() => { store.shop.description = describe(store); }),
+  answers: () => {
+    change(() => {
+      const p = store.pages.find((x) => x.id === 'questions');
+      const s = p.sections.find((x) => x.type === 'faq') ?? p.sections[p.sections.push(newSection('faq', { title: '' })) - 1];
+      s.text = answersText(store.builder.answers);
+    });
+    location.hash = 'page-questions';
+    say('Your Questions page is filled in');
+  },
+  wording: () => { change(() => shopifyWording(store)); say('Your text now matches Shopify checkout'); },
+  csvout: () => download('shopify-products.csv', 'text/csv', productsCsv(store)),
+  themeout: () => {
+    const data = zip(themeFiles(store, { css, js: partsOf(js) }));
+    if (data.length > 50e6) { say('Your theme is over Shopify’s 50 MB limit. Remove some uploaded photos.'); return; }
+    download('shopify-theme.zip', 'application/zip', data);
+  },
+  copygoogle: () => navigator.clipboard.writeText(store.shop.description).then(() => say('Description copied'), () => say('Copying was blocked. Copy it from the Google step.')),
   undo: () => travel(past, future),
   redo: () => travel(future, past),
   phone: () => { phone = !phone; document.body.classList.toggle('phone', phone); drawPanel(); },
@@ -492,6 +404,19 @@ panel.addEventListener('input', (e) => {
 });
 panel.addEventListener('change', async (e) => {
   const { dataset: d, files } = e.target;
+  if (e.target.id === 'jump') { ACTIONS.step(e.target.value); return; }
+  if (d.page) {
+    const kind = d.page, i = store.pages.findIndex((p) => p.id === kind);
+    change(() => {
+      if (i >= 0) { store.pages.splice(i, 1); return; }
+      const [title, make] = PAGES[kind];
+      store.pages.push({ id: kind, title, nav: true, sections: make() });
+      oneLink();
+      if (kind === 'questions') store.pages.at(-1).sections[0].text = answersText(store.builder.answers);
+    });
+    location.hash = i >= 0 ? 'home' : `page-${kind}`;
+    return;
+  }
   // Only after checkboxes and menus: redrawing when a text field loses focus would swallow the click that took it.
   if (d.path && (e.target.type === 'checkbox' || e.target.tagName === 'SELECT')) drawPanel();
   const file = files?.[0];

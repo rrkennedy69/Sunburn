@@ -48,7 +48,30 @@ replace it with the licensed download before launch.
 
 Drafts live in one browser. Use **Download backup** to keep or move them.
 
+## Website Builder and Shopify
+
+**Website Builder**, at the top of the settings, goes through the whole site in ten
+steps: business, look, background and glass, home page, headline, products, pages,
+contact, Google, and launch. It edits the same draft as the other settings and
+remembers the step. The last step checks the site and makes two files:
+
+- `shopify-theme.zip`: an Online Store 2.0 theme with the site's design, cart, search
+  and product pages. Upload it under Online Store > Themes. Text, photos and colors can
+  then be changed in Shopify's theme editor.
+- `shopify-products.csv`: products, options, photos, stock and collections for
+  Products > Import. Samples are left out. Etsy's file has one price and one stock
+  count per listing, so options start with the same price and share the stock.
+
+Photos uploaded in the browser cannot travel in the CSV; photos from Etsy can.
+`src/shopify.js` makes both files. To check a theme, install the tools outside the
+repository and run `THEME_TOOLS=<that folder> node test/theme.mjs <folder>`: it runs
+Shopify's linter and draws every page with a pretend shop. It has not been uploaded to
+a real Shopify store.
+
 ## Payments
+
+On Shopify, customers pay through Shopify checkout. The rest of this section is about
+the plain `index.html` version.
 
 Buy buttons open Etsy, where the customer pays. To take a payment elsewhere,
 give a listing its own checkout link, such as a Stripe payment link. There is no
@@ -75,6 +98,7 @@ to match.
 | --- | --- |
 | `npm run build` | Builds `site/index.html` from `src/` and `store.json` |
 | `node test/browser.cjs` | Drives the built site in headless Chromium (needs Playwright) |
+| `node test/builder.cjs <folder>` | Walks through the Website Builder and saves both Shopify files (needs Playwright) |
 | `npm test` | Tests import, merging, checkout links, escaping and the sync |
 
 Commit `site/index.html` after a build; a test checks that it is current.

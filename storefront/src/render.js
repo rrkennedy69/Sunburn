@@ -94,7 +94,7 @@ const vessel = (n, cx, base, height, scale = 1) => {
 };
 const svgUri = (w, h, body) =>
   `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">${body}</svg>`)}`;
-const heroArt = () => svgUri(1200, 560,
+export const heroArt = () => svgUri(1200, 560,
   vessel(2, 150, 480, 250) + vessel(1, 1040, 485, 300) + vessel(3, 395, 505, 330, 1.05) + vessel(4, 820, 510, 250, 1.1) + vessel(0, 610, 530, 440, 1.3));
 
 export const image = (src) => {

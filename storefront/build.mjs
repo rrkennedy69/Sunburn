@@ -3,15 +3,19 @@
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { buildHtml } from './src/render.js';
 import { checkStore } from './src/store.js';
+import { partsOf } from './src/shopify.js';
 
 const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
 
 /** The modules are joined into one script, so their imports and exports go away. */
-export const bundle = () => `{\n${['store', 'render', 'panel', 'glass', 'app'].map((m) => read(`src/${m}.js`)
-  .replace(/^import .*\n/gm, '').replace(/^export /gm, '')).join('\n')}}`;
+export const bundle = () => `{\n${['store', 'render', 'glass', 'lens', 'client', 'shopify', 'panel', 'builder', 'app'].map((m) => `//@module ${m}\n${read(`src/${m}.js`)}`
+  .replace(/^import .*\n/gm, '').replace(/^export /gm, '')).join('\n')}//@module end\n}`;
+
+/** The part of the script that a Shopify theme runs. The editor takes the same part out of its own page. */
+export const themeScript = () => partsOf(bundle());
 
 /** store.json may name a file in assets/; the page carries it inline. */
-const load = () => {
+export const load = () => {
   const store = checkStore(JSON.parse(read('store.json')));
   const file = /^assets\/[\w-]+\.(webp|png|jpeg)$/.exec(store.theme.wallpaper ?? '');
   if (file) store.theme.wallpaper = `data:image/${file[1]};base64,${readFileSync(new URL(file[0], import.meta.url), 'base64')}`;

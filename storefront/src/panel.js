@@ -1,6 +1,7 @@
 // The settings panel's screens, as HTML strings. app.js owns the state and the actions.
 import { esc, categories } from './store.js';
 import { FONTS, RATIOS, SORTS, image } from './render.js';
+import { builderStep, stepOf, STEPS } from './builder.js';
 
 export const PALETTES = {
   Studio: ['#ffffff', '#f4f4f6', '#1d1d1f', '#0a5cff'],
@@ -39,6 +40,7 @@ const PAGE_KINDS = { blank: 'Blank', about: 'About', questions: 'Questions', con
 
 // Name, description. The order is the order of the settings menu.
 export const SCREENS = {
+  builder: ['Website Builder', 'Step by step, from your shop name to Shopify'],
   pages: ['Pages and sections', 'Add, move and edit what each page shows'],
   listings: ['Listings', 'Import from Etsy, photos, badges, collections'],
   colors: ['Colors and background', 'Palettes and the shop background picture'],
@@ -60,10 +62,10 @@ export const screen = (name, c) => {
   const btn = (act, label, arg = '', off = false, cls = '') => `<button type="button"${cls ? ` class="${cls}"` : ''} data-act="${act}" data-arg="${esc(arg)}"${off ? ' disabled' : ''}>${label}</button>`;
   const options = (list, v) => list.map(([o, t]) => `<option value="${esc(o)}"${String(v ?? '') === String(o) ? ' selected' : ''}>${esc(t)}</option>`).join('');
 
-  const field = (path, label, kind = 'text', opts) => {
-    const id = `f-${path.replace(/\./g, '-')}`, v = at(path), a = `id="${id}" data-path="${path}"`;
+  const field = (path, label, kind = 'text', opts, hint) => {
+    const id = `f-${path.replace(/\./g, '-')}`, v = at(path), a = `id="${id}" data-path="${path}"${hint ? ` aria-describedby="${id}-hint"` : ''}`;
     if (kind === 'check') return `<label class="check"><input type="checkbox" ${a}${v ? ' checked' : ''}> ${label}</label>`;
-    if (kind === 'image') return `<div class="f"><span>${label}</span><div class="upload">${image(v) ? `<img src="${esc(image(v))}" alt="">` : ''}<label class="b">Upload<input type="file" accept="image/*" data-image="${path}" hidden></label>${v ? btn('clear', 'Remove', path) : ''}</div></div>`;
+    if (kind === 'image') return `<div class="f"><span>${label}</span><div class="upload">${image(v) ? `<img src="${esc(image(v))}" alt="">` : ''}<label class="b">Upload<input type="file" accept="image/*" data-image="${path}" hidden></label>${v ? btn('clear', 'Remove', path) : ''}</div>${hint ? `<small>${hint}</small>` : ''}</div>`;
     const input = {
       area: () => `<textarea ${a} rows="${opts ?? 3}">${esc(v)}</textarea>`,
       select: () => `<select ${a}>${options(opts, v)}</select>`,
@@ -73,7 +75,7 @@ export const screen = (name, c) => {
       number: () => `<input type="number" ${a} min="0" step="${opts ?? 1}" value="${esc(v)}">`,
       text: () => `<input type="text" ${a} value="${esc(v)}"${opts ? ` list="${opts}"` : ''}>`,
     }[kind]();
-    return `<div class="f"><label for="${id}">${label}</label>${input}</div>`;
+    return `<div class="f"><label for="${id}">${label}</label>${input}${hint ? `<small id="${id}-hint">${hint}</small>` : ''}</div>`;
   };
   const places = () => `<datalist id="places"><option value="#shop">Shop</option><option value="#home">Home page</option>${store.pages.map((p) => `<option value="#page-${esc(p.id)}">${esc(p.title)}</option>`).join('')}${categories(store).map((x) => `<option value="#shop-${esc(x.toLowerCase().replace(/[^a-z0-9]+/g, '-'))}">${esc(x)}</option>`).join('')}</datalist>`;
   const fonts = Object.entries(FONTS).map(([k, f]) => [k, f[0]]);
@@ -105,7 +107,9 @@ export const screen = (name, c) => {
   const matches = () => store.listings.map((l, i) => [l, i]).filter(([l]) => `${l.title} ${l.category}`.toLowerCase().includes(c.query.trim().toLowerCase()));
 
   return {
-    home: () => `<p>Tap any heading or text on your website to edit it right there.</p><nav class="menu" aria-label="Settings">${Object.entries(SCREENS).map(([k, [n, d]]) => `<button type="button" data-act="tab" data-arg="${k}"><span>${n}</span><small>${d}</small></button>`).join('')}</nav>`,
+    builder: () => builderStep({ ...c, types: TYPES }, { field, btn }),
+
+    home: () => `<button type="button" class="start" data-act="builder"><b>Website Builder</b><span>${stepOf(store) ? `Continue with step ${stepOf(store) + 1}: ${STEPS[stepOf(store)][1]}` : 'Set up your whole site step by step, then launch on Shopify'}</span></button><p>Tap any heading or text on your website to edit it right there.</p><nav class="menu" aria-label="Settings">${Object.entries(SCREENS).filter(([k]) => k !== 'builder').map(([k, [n, d]]) => `<button type="button" data-act="tab" data-arg="${k}"><span>${n}</span><small>${d}</small></button>`).join('')}</nav>`,
 
     pages: () => {
       const page = store.pages[c.page], list = page ? page.sections : store.sections, base = page ? `pages.${c.page}.sections` : 'sections';
@@ -157,8 +161,9 @@ export const screen = (name, c) => {
     css: () => `<p>For anyone who knows CSS. Rules apply to the website and not to these settings. For example: .card .name { text-transform: uppercase }</p>${field('theme.css', 'CSS', 'area', 16)}`,
 
     publish: () => `${store.listings.some((l) => l.source === 'sample' && !l.hidden) ? '<p class="warn">Your shop still shows sample listings. Import yours before you publish.</p>' : ''}
-      <h3>Publish your website</h3><p>Download your site as one file, index.html, and upload it to any web host. Visitors need your login to open these settings. To edit the site later, log in at the bottom right of the page, make changes, and upload the new file.</p>
-      <div class="row">${btn('site', 'Download website', '', false, 'main')}${btn('copyhtml', 'Copy website code')}</div>
+      <h3>Publish on Shopify</h3><p>Shopify runs a theme, not a web page file. The Website Builder checks your site, then gives you the theme, your products file and the steps.</p><div class="row">${btn('launch', 'Launch on Shopify', '', false, 'main')}</div>
+      <h3>Or use another web host</h3><p>Download your site as one file, index.html, and upload it. Buy buttons go to Etsy. Visitors need your login to open these settings. To edit the site later, log in at the bottom right of the page, make changes, and upload the new file.</p>
+      <div class="row">${btn('site', 'Download website')}${btn('copyhtml', 'Copy website code')}</div>
       <h3>Backup</h3><p>Drafts live only in this browser. Keep a backup to continue on another computer.</p>
       <div class="row">${btn('backup', 'Download backup')}<label class="b">Open backup<input type="file" accept=".json,application/json" data-restore hidden></label>${btn('reset', 'Start over')}</div>`,
 

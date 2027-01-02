@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { parseCsv, listingsFromCsv, mergeListings, findListings, checkout, money, textOn, decode, makeLogin, checkLogin, newerLogin, checkStore, videoOf, anyLink } from '../src/store.js';
+import { parseCsv, listingsFromCsv, mergeListings, findListings, checkout, money, textOn, decode, makeLogin, checkLogin, newerLogin, checkStore, videoOf, anyLink, SECTION_DEFAULTS } from '../src/store.js';
+import { zip, productsCsv, themeFiles, launchChecks, shopifyWording } from '../src/shopify.js';
+import { arrange, answersText } from '../src/builder.js';
 import { renderSite, themeStyle, buildHtml, customCss, siteClass } from '../src/render.js';
 import { lensMap, lensFilter } from '../src/glass.js';
 import { build } from '../build.mjs';
@@ -182,4 +184,92 @@ test('Etsy API sync pages through listings and adds photos and sections', async 
   assert.equal(out[100].category, 'Trays');
   assert.deepEqual(out[100].images, ['https://a', 'https://b']);
   await assert.rejects(fetchListings('demo', 'k:s', async () => ({ ok: false, status: 403 })), /403/);
+});
+
+// ---- Shopify ----
+const ETSY = 'TITLE,DESCRIPTION,PRICE,CURRENCY_CODE,QUANTITY,TAGS,IMAGE1,IMAGE2,IMAGE3,VARIATION 1 TYPE,VARIATION 1 NAME,VARIATION 1 VALUES,VARIATION 2 TYPE,VARIATION 2 NAME,VARIATION 2 VALUES,SKU\r\n'
+  + '"Desk tray, large","Holds <pens>\n\nSecond",12.5,USD,7,"desk_tray,office",https://i.etsystatic.com/a.jpg,https://i.etsystatic.com/b.jpg,https://i.etsystatic.com/c.jpg,Color,Color,"Red,Blue",Size,Size,"S,M",A1\r\n'
+  + 'Hook,Small,4,USD,3,,https://i.etsystatic.com/d.jpg,,,,,,,,,H1\r\n';
+const shopOf = (edit = () => {}) => { const s = checkStore(base()); s.listings = mergeListings(s.listings, listingsFromCsv(ETSY)); edit(s); return s; };
+const sheet = (s) => { const [head, ...rows] = parseCsv(productsCsv(s)); return rows.map((r) => Object.fromEntries(head.map((h, i) => [h, r[i]]))); };
+
+test('Etsy listings become a Shopify product file with every variant, photo and collection', () => {
+  const rows = sheet(shopOf((s) => { s.listings[0].category = 'Desk'; s.listings[0].featured = true; s.listings[0].badge = 'New'; s.listings[1].hidden = true; }));
+  const tray = rows.filter((r) => r['URL handle'] === 'desk-tray-large'), [hook] = rows.filter((r) => r['URL handle'] === 'hook');
+  assert.equal(rows.length, 5);
+  assert.deepEqual(tray.map((r) => `${r['Option1 value']}/${r['Option2 value']}`), ['Red/S', 'Red/M', 'Blue/S', 'Blue/M']);
+  assert.deepEqual(tray.map((r) => r['Inventory quantity']), ['2', '2', '2', '1'], 'stock is shared out, not multiplied');
+  assert.deepEqual(tray.map((r) => r['Product image URL'].slice(-5)), ['a.jpg', 'b.jpg', 'c.jpg', '']);
+  assert.deepEqual(tray.map((r) => r.Title), ['Desk tray, large', '', '', '']);
+  assert.equal(tray[0].Tags, 'desk tray, office, featured, badge:New');
+  assert.equal(tray[0].Collection, 'Desk');
+  assert.equal(tray[0].Description, '<p>Holds &#60;pens&#62;</p><p>Second</p>');
+  assert.deepEqual([hook['Option1 name'], hook['Option1 value'], hook.SKU, hook.Status], ['Title', 'Default Title', 'H1', 'Draft']);
+  assert.ok(!sheet(checkStore(base())).length, 'samples are never exported');
+});
+
+const themeOf = (s) => themeFiles(s, { css: '#site a{}\n#editor b{}', js: '' });
+test('the Shopify theme has what an upload needs and only settings its sections know', () => {
+  const s = shopOf((x) => {
+    x.pages.push({ id: 'about', title: 'Our story', nav: true, sections: [{ ...SECTION_DEFAULTS, id: 'm', type: 'media', on: true, title: 'Hi', items: [], image: 'data:image/png;base64,AAEC', url: '#shop-desk' }] });
+    x.sections.push({ ...SECTION_DEFAULTS, id: 'v', type: 'video', on: true, items: [], url: 'https://youtu.be/dQw4w9WgXcQ' });
+  });
+  const f = themeOf(s);
+  assert.match(f['layout/theme.liquid'], /\{\{ content_for_header \}\}[\s\S]*\{\{ content_for_layout \}\}/);
+  for (const [p, body] of Object.entries(f).filter(([k]) => /^templates\/.*json$/.test(k))) {
+    const t = JSON.parse(body);
+    assert.deepEqual(Object.keys(t.sections), t.order, p);
+    for (const x of Object.values(t.sections)) {
+      const schema = JSON.parse(/\{% schema %\}([\s\S]*)\{% endschema %\}/.exec(f[`sections/${x.type}.liquid`])[1]);
+      const fits = (values, list) => Object.entries(values).forEach(([k, v]) => {
+        const d = list.find((y) => y.id === k);
+        assert.ok(d, `${p}: ${x.type} has no setting ${k}`);
+        if (d.type === 'range') assert.ok(v >= d.min && v <= d.max && (v - d.min) % d.step === 0, `${p}: ${k} is ${v}`);
+        if (d.type === 'select') assert.ok(d.options.some((o) => o.value === v), `${p}: ${k} is ${v}`);
+        if (/_file$/.test(k) && v && !/^https?:/.test(v)) assert.ok(f[`assets/${v}`], `${p}: ${v} is missing`);
+      });
+      fits(x.settings, schema.settings);
+      for (const b of Object.values(x.blocks ?? {})) fits(b.settings, schema.blocks[0].settings);
+    }
+  }
+  const page = JSON.parse(f['templates/page.our-story.json']).sections.m.settings;
+  assert.equal(page.url, '/collections/desk');
+  assert.deepEqual([...f[`assets/${page.image_file}`]], [0, 1, 2]);
+  assert.ok(!f['assets/theme.css'].includes('#editor'));
+  assert.ok(!JSON.stringify(f).includes('"hash"'), 'the login stays out of the theme');
+});
+
+test('words that look like Liquid stay words', () => {
+  const f = themeOf(shopOf((s) => { s.pages.push({ id: 'x', title: '{{ shop }} {% x %}', nav: true, sections: [] }); s.sections[0].title = '{{ x }}'; }));
+  assert.ok(!/\{\{ shop \}\} |\{% x %\}/.test(f['snippets/nav.liquid']));
+  assert.equal(JSON.parse(f['templates/index.json']).sections.hero.settings.title, '{{ x }}');
+});
+
+test('the theme ZIP has correct names, sizes and checksums', () => {
+  const b = zip({ 'a/b.txt': 'hello', 'c.bin': new Uint8Array([1, 2]) }), v = new DataView(b.buffer);
+  assert.equal(v.getUint32(0, true), 0x04034b50);
+  assert.equal(v.getUint32(14, true), 0x3610a686, 'CRC-32 of hello');
+  assert.equal(v.getUint16(b.length - 12, true), 2);
+});
+
+test('launch checks find what is missing, and wording is fixed', () => {
+  const s = checkStore(base());
+  const bad = () => launchChecks(s).filter((x) => x.must && !x.ok).map((x) => x.step);
+  assert.deepEqual(bad(), ['products', 'wording']);
+  s.listings = mergeListings(s.listings, listingsFromCsv(ETSY));
+  shopifyWording(s);
+  assert.equal(s.sections[0].text, 'See the full collection.');
+  assert.equal(s.shop.description, 'Shop the Close Quarter Printing collection.');
+  assert.deepEqual(bad(), []);
+  s.listings[0].options = [];
+  assert.deepEqual(bad(), ['products'], 'choices lost by an older import are noticed');
+});
+
+test('builder: layouts keep every section, answers skip blanks, old backups gain the builder', () => {
+  const s = checkStore(base()), before = s.sections.length;
+  arrange(s, 'Story', (type) => ({ ...SECTION_DEFAULTS, id: `${type}-new`, type, items: [] }));
+  assert.deepEqual(s.sections.filter((x) => x.on).map((x) => x.type), ['hero', 'media', 'products', 'contact']);
+  assert.equal(s.sections.length, before + 1);
+  assert.equal(answersText({ time: '3 days\n\nmaybe 4', care: ' ' }), 'How do I order?\nAdd what you like to your cart, then check out.\n\nHow long until my order ships?\n3 days\nmaybe 4');
+  assert.deepEqual(s.builder.did, {});
 });

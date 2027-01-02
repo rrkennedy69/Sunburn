@@ -85,6 +85,12 @@ export const listingsFromCsv = (text) => {
         currency: o.CURRENCY_CODE || 'USD',
         quantity: o.QUANTITY === undefined || o.QUANTITY === '' ? 1 : Number(o.QUANTITY),
         hasOptions: Boolean(o['VARIATION 1 VALUES']),
+        options: [1, 2].filter((n) => o[`VARIATION ${n} VALUES`]).map((n) => ({
+          name: decode(o[`VARIATION ${n} NAME`]) || decode(o[`VARIATION ${n} TYPE`]) || `Option ${n}`,
+          values: [...new Set(decode(o[`VARIATION ${n} VALUES`]).split(',').map((v) => v.trim()).filter(Boolean))],
+        })),
+        tags: decode(o.TAGS).split(',').map((t) => t.replace(/_/g, ' ').trim()).filter(Boolean),
+        sku: o.SKU ?? '',
         category: '',
         url: '',
         images: keys.filter((k) => /^IMAGE ?\d+$/.test(k)).map((k) => o[k]).filter((u) => /^https?:/i.test(u)),
@@ -199,6 +205,7 @@ export const checkStore = (s) => {
   });
   s.shop = { ...SHOP, ...s.shop };
   s.theme = { ...THEME, ...s.theme };
+  s.builder = { step: 0, what: '', digital: false, ...s.builder, answers: { ...s.builder?.answers }, did: { ...s.builder?.did } };
   s.menu = Array.isArray(s.menu) ? s.menu : [];
   s.palettes = Array.isArray(s.palettes) ? s.palettes : [];
   s.pages = (Array.isArray(s.pages) ? s.pages : []).filter((p) => p && Array.isArray(p.sections));
