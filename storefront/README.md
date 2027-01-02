@@ -79,5 +79,11 @@ to match.
 
 Commit `site/index.html` after a build; a test checks that it is current.
 
-Liquid Glass edges bend what is behind them in Chromium browsers. Safari and
-Firefox show the same glass with blur and highlights, without the bending.
+### Liquid Glass
+
+`src/glass.js` works out how a rounded glass rim refracts light (Snell's law) and
+draws it as a displacement map. Chromium applies it to the live page. Safari and
+Firefox cannot, so there `src/app.js` puts an aligned copy of the page behind each
+pane and bends that. The copy route is tested in Chromium with a Safari user
+agent, not in Safari itself. Strength, rainbow edges and the moving highlight are
+in Settings > Layout and glass.

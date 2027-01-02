@@ -36,7 +36,7 @@ const CLEAR = 0.4;
 /** Classes on the site's root for choices that change structure. */
 export const siteClass = (store) => {
   const { header, card } = store.theme;
-  return `h-${['bar', 'still'].includes(header) ? header : 'float'} c-${['panel', 'bare'].includes(card) ? card : 'auto'}${glassOf(store) < CLEAR ? ' g-clear' : ''}`;
+  return `h-${['bar', 'still'].includes(header) ? header : 'float'} c-${['panel', 'bare'].includes(card) ? card : 'auto'}${glassOf(store) < CLEAR ? ' g-clear' : ''}${store.theme.shine === false ? '' : ' g-shine'}`;
 };
 /** The owner's CSS, nested so that it reaches the website and not the settings panel. */
 export const customCss = (store) => (store.theme.css ? `#site{${String(store.theme.css).replace(/<\//g, '<\\/')}}` : '');

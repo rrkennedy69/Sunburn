@@ -7,7 +7,7 @@ import { checkStore } from './src/store.js';
 const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
 
 /** The modules are joined into one script, so their imports and exports go away. */
-export const bundle = () => `{\n${['store', 'render', 'panel', 'app'].map((m) => read(`src/${m}.js`)
+export const bundle = () => `{\n${['store', 'render', 'panel', 'glass', 'app'].map((m) => read(`src/${m}.js`)
   .replace(/^import .*\n/gm, '').replace(/^export /gm, '')).join('\n')}}`;
 
 /** store.json may name a file in assets/; the page carries it inline. */

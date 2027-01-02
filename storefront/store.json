@@ -24,10 +24,13 @@
     "radius": 26,
     "columns": 3,
     "buttons": "pill",
-    "glass": 0.58,
+    "glass": 0.2,
     "wallpaper": "assets/shop-background.webp",
     "dim": 0.4,
-    "wallText": "light"
+    "wallText": "light",
+    "bend": 0.7,
+    "rainbow": 0.4,
+    "shine": true
   },
   "sections": [
     {

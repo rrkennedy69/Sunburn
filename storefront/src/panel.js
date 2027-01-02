@@ -43,7 +43,7 @@ export const SCREENS = {
   listings: ['Listings', 'Import from Etsy, photos, badges, collections'],
   colors: ['Colors and background', 'Palettes and the shop background picture'],
   type: ['Fonts and text', 'Typefaces, sizes and weight'],
-  layout: ['Layout and glass', 'Menu bar, width, spacing, cards, corners'],
+  layout: ['Layout and glass', 'Light bending, clarity, menu bar, spacing'],
   menu: ['Menu and footer', 'Links, announcement bar, footer text'],
   shop: ['Shop details', 'Name, logo, Etsy and social links'],
   options: ['Shop page options', 'Prices, search, sorting, photo shape'],
@@ -138,7 +138,7 @@ export const screen = (name, c) => {
     type: () => `${field('theme.font', 'Main font', 'select', fonts)}${field('theme.headingFont', 'Heading font', 'select', [['', 'Same as main font'], ...fonts])}
       ${field('theme.headings', 'Heading size', 'range', [0.7, 1.4, 0.05])}${field('theme.weight', 'Heading weight', 'select', [[400, 'Regular'], [500, 'Medium'], [600, 'Semibold'], [700, 'Bold']])}${field('theme.textSize', 'Text size', 'range', [14, 22, 1])}`,
 
-    layout: () => `${field('theme.header', 'Menu bar', 'select', [['float', 'Floating glass'], ['bar', 'Full-width glass'], ['still', 'Floating, scrolls away']])}${field('theme.glass', 'Glass: clear to frosted', 'range', [0.02, 0.95, 0.01])}
+    layout: () => `${field('theme.header', 'Menu bar', 'select', [['float', 'Floating glass'], ['bar', 'Full-width glass'], ['still', 'Floating, scrolls away']])}${field('theme.glass', 'Glass: clear to frosted', 'range', [0.02, 0.95, 0.01])}${field('theme.bend', 'Light bending', 'range', [0, 1, 0.05])}${field('theme.rainbow', 'Rainbow edges', 'range', [0, 1, 0.05])}${field('theme.shine', 'Moving highlight on the glass', 'check')}
       ${field('theme.width', 'Page width', 'range', [800, 1800, 20])}${field('theme.space', 'Space between sections', 'range', [0.3, 2, 0.05])}${field('theme.radius', 'Corner roundness', 'range', [0, 48, 1])}${field('theme.buttons', 'Button shape', 'select', [['pill', 'Rounded'], ['square', 'Square']])}
       ${field('theme.columns', 'Listings per row', 'select', [2, 3, 4, 5].map((n) => [n, n]))}${field('theme.card', 'Listing cards', 'select', [['auto', 'Automatic'], ['panel', 'On a panel'], ['bare', 'No panel']])}`,
 

@@ -1,6 +1,7 @@
 // Browser entry: routing, the owner login, and the settings panel behind it.
 import { makeLogin, checkLogin, newerLogin, findListings, listingsFromCsv, mergeListings, checkStore, allSections, textOn, SECTION_DEFAULTS } from './store.js';
 import { fontHref, themeStyle, siteClass, glassOf, customCss, grid, findPage, renderSite, buildHtml } from './render.js';
+import { lensMap, lensFilter } from './glass.js';
 import { PALETTES, TYPES, SCREENS, screen } from './panel.js';
 
 const $ = (q, el = document) => el.querySelector(q);
@@ -42,28 +43,109 @@ const draw = () => {
   if (editing) makeEditable();
 };
 
-// Liquid Glass edges: bend what is behind each .lens element with a displacement map
-// drawn to its size. Only Chromium can use an SVG filter as a backdrop; other browsers
-// keep the blur and highlights from the stylesheet.
+// ---- Liquid Glass ----
+// Chromium can bend the live page behind an element (an SVG filter as its backdrop). Safari and
+// Firefox cannot, so there each pane holds a copy of what is behind it, kept in line while
+// scrolling, and the same filter bends the copy.
 const canBend = /Chrome\//.test(navigator.userAgent);
+const reduceGlass = matchMedia('(prefers-reduced-transparency: reduce)');
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const maps = new Map();
+const mapFor = (w, h, r, rim) => {
+  const key = [w, h, r, rim].join();
+  if (!maps.has(key)) {
+    const c = Object.assign(document.createElement('canvas'), { width: w, height: h });
+    c.getContext('2d').putImageData(new ImageData(lensMap(w, h, r, rim), w, h), 0, 0);
+    if (maps.size > 60) maps.clear();
+    maps.set(key, c.toDataURL());
+  }
+  return maps.get(key);
+};
+
+// What lies behind a pane, for browsers that need a copy of it.
+const behind = (el) => {
+  const wall = $(':scope > .wall', site);
+  if (el.matches('.bar, .buybar, .filters')) return [wall, $(':scope > main', site)];
+  if (el.matches('.copy')) return [$('.pic img', el.parentElement)];
+  if (el.matches('.badge')) return [$('img', el.parentElement)];
+  return el.closest('.t-plain, .t-soft') ? [wall] : [];
+};
+const mirrors = new Map();
+const copyOf = (src) => {
+  const c = src.cloneNode(true);
+  c.querySelectorAll('.refract, iframe, video, .filters, .buybar').forEach((x) => (x.matches('.filters, .buybar') ? (x.style.visibility = 'hidden') : x.remove()));
+  [c, ...c.querySelectorAll('*')].forEach((x) => {
+    ['id', 'data-edit', 'contenteditable', 'data-photo', 'role'].forEach((n) => x.removeAttribute(n));
+    x.style.backdropFilter = 'none';
+  });
+  Object.assign(c.style, { position: 'absolute', left: 0, top: 0, margin: 0, maxWidth: 'none', transition: 'none' });
+  return c;
+};
+const align = (el) => {
+  const m = mirrors.get(el), box = el.getBoundingClientRect();
+  if (!m || box.bottom < -50 || box.top > innerHeight + 50) return;
+  for (const [src, copy] of m.pairs) {
+    const b = src.getBoundingClientRect();
+    Object.assign(copy.style, { width: `${b.width}px`, height: `${b.height}px`, transform: `translate(${b.left - box.left}px,${b.top - box.top}px)` });
+  }
+};
+const mirror = (el, filter) => {
+  const sources = behind(el).filter(Boolean);
+  $(':scope > .refract', el)?.remove();
+  if (!sources.length) return;
+  const pane = document.createElement('div');
+  pane.className = 'refract';
+  pane.inert = true;
+  pane.setAttribute('aria-hidden', 'true');
+  const pairs = sources.map((src) => [src, copyOf(src)]);
+  // The filter goes on an inner layer, so that the pane still trims the result to its rounded shape.
+  const lens = document.createElement('div');
+  lens.append(...pairs.map(([, c]) => c));
+  lens.style.filter = filter;
+  pane.append(lens);
+  el.prepend(pane);
+  el.classList.add('mirrored');
+  mirrors.set(el, { pairs });
+  align(el);
+};
+
 const bend = (el) => {
-  const w = el.offsetWidth, h = el.offsetHeight;
-  if (!w || !h) return;
-  const id = el.dataset.lens, r = Math.min(parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0, h / 2), m = Math.min(16, h / 4);
-  const map = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><defs><linearGradient id="x"><stop stop-color="#000"/><stop offset="1" stop-color="#f00"/></linearGradient><linearGradient id="y" x2="0" y2="1"><stop stop-color="#000"/><stop offset="1" stop-color="#0f0"/></linearGradient></defs><rect width="100%" height="100%" fill="url(#x)"/><rect width="100%" height="100%" fill="url(#y)" style="mix-blend-mode:screen"/><rect x="${m}" y="${m}" width="${w - 2 * m}" height="${h - 2 * m}" rx="${Math.max(0, r - m)}" fill="#808080" style="filter:blur(${m / 2}px)"/></svg>`;
+  const w = Math.round(el.offsetWidth), h = Math.round(el.offsetHeight);
+  if (!w || !h || !el.isConnected) return;
+  const glass = glassOf(store), t = store.theme, strength = Number(t.bend ?? 0.7);
+  const id = el.dataset.lens, r = Math.min(parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0, h / 2);
+  const rim = Math.round(Math.min(34, h * 0.46));
   let box = document.getElementById(`box-${id}`);
   if (!box) { box = document.createElement('div'); box.id = `box-${id}`; $('#lenses').append(box); }
-  box.innerHTML = `<svg width="0" height="0"><filter id="${id}" x="0" y="0" width="${w}" height="${h}" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB"><feImage href="data:image/svg+xml,${encodeURIComponent(map)}" width="${w}" height="${h}" preserveAspectRatio="none" result="map"/><feGaussianBlur in="SourceGraphic" stdDeviation="${(glassOf(store) * 5.2).toFixed(2)}" result="soft"/><feDisplacementMap in="soft" in2="map" scale="-90" xChannelSelector="R" yChannelSelector="G"/></filter></svg>`;
-  el.style.backdropFilter = `url(#${id}) saturate(1.7)`;
+  box.innerHTML = lensFilter({ id, w, h, map: mapFor(w, h, r, rim), blur: glass ** 1.9 * 8.4, reach: rim * 1.9 * strength, rainbow: Number(t.rainbow ?? 0.4) });
+  const filter = `url(#${id}) saturate(1.35)`;
+  if (canBend) el.style.backdropFilter = filter;
+  else mirror(el, filter);
 };
 const lensSizes = new ResizeObserver((list) => list.forEach((x) => bend(x.target)));
-const reduceGlass = matchMedia('(prefers-reduced-transparency: reduce)');
+const lensSeen = new IntersectionObserver((list) => list.forEach((x) => {
+  if (x.isIntersecting) { lensSeen.unobserve(x.target); lensSizes.observe(x.target); }
+}), { rootMargin: '200px' });
 const lenses = () => {
   lensSizes.disconnect();
+  lensSeen.disconnect();
+  mirrors.clear();
   $('#lenses').replaceChildren();
-  if (!canBend || reduceGlass.matches) return;
-  site.querySelectorAll('.lens').forEach((el, i) => { el.dataset.lens = `lens-${i}`; lensSizes.observe(el); });
+  if (reduceGlass.matches || store.theme.bend === 0) return;
+  site.querySelectorAll('.lens, .filters, .btn.clear, .badge, .chip:not([aria-current])').forEach((el, i) => { el.dataset.lens = `lens-${i}`; lensSeen.observe(el); });
 };
+
+// The highlight turns as the page or the pointer moves, like light on real glass.
+let frame = 0, pointer = 0;
+const relight = () => {
+  frame = 0;
+  for (const el of mirrors.keys()) align(el);
+  if (!reduceMotion.matches) document.documentElement.style.setProperty('--light', `${(-35 + pointer * 70 + scrollY * 0.12).toFixed(1)}deg`);
+};
+const soon = () => { frame ||= requestAnimationFrame(relight); };
+addEventListener('scroll', soon, { passive: true });
+addEventListener('resize', soon);
+addEventListener('pointermove', (e) => { pointer = e.clientX / innerWidth - 0.5; soon(); }, { passive: true });
 
 const go = () => {
   if (route() === 'edit') enter();
@@ -81,10 +163,13 @@ site.addEventListener('input', (e) => {
   else if (e.target.id === 'shop-sort') filters.sort = e.target.value;
   else return;
   $('#results').innerHTML = grid(store, findListings(store, { query: filters.query, sort: filters.sort || store.shop.sort, category: route().slice(5) }));
+  // The results changed behind the glass: refresh its copies and badges, but leave the focused field alone.
+  for (const el of mirrors.keys()) if (el.isConnected) bend(el);
+  $('#results').querySelectorAll('.badge').forEach((el, i) => { el.dataset.lens = `lens-r${i}`; lensSeen.observe(el); });
 });
 const showPhoto = (i) => {
   const g = $('#gallery');
-  g.scrollTo({ left: i * g.clientWidth, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  g.scrollTo({ left: i * g.clientWidth, behavior: reduceMotion.matches ? 'auto' : 'smooth' });
 };
 site.addEventListener('click', (e) => {
   const b = e.target.closest('[data-photo]');

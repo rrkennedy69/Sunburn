@@ -181,7 +181,7 @@ export const videoOf = (u) => {
 
 // Settings added after the first version. Older drafts and backups get these values.
 const SHOP = { shopLabel: 'Shop', showPrices: true, showSearch: true, showRelated: true, hideSold: false, sort: 'default', ratio: '1 / 1', seoTitle: '', shareImage: '', icon: '', credit: '' };
-const THEME = { glass: 0.58, dim: 0.4, wallText: 'light', wallpaper: '', headingFont: '', weight: 600, textSize: 17, width: 1240, space: 1, header: 'float', card: 'auto', css: '' };
+const THEME = { glass: 0.58, bend: 0.7, rainbow: 0.4, shine: true, dim: 0.4, wallText: 'light', wallpaper: '', headingFont: '', weight: 600, textSize: 17, width: 1240, space: 1, header: 'float', card: 'auto', css: '' };
 export const SECTION_DEFAULTS = { title: '', text: '', nav: '', tone: 'plain', align: '', space: '', full: false, bg: '#ffffff', ink: '#1d1d1f', bgImage: '', bgDim: 0.4, bgText: 'light' };
 export const allSections = (store) => [store.sections, ...(store.pages ?? []).map((p) => p.sections)];
 

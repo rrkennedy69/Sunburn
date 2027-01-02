@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { parseCsv, listingsFromCsv, mergeListings, findListings, checkout, money, textOn, decode, makeLogin, checkLogin, newerLogin, checkStore, videoOf, anyLink } from '../src/store.js';
 import { renderSite, themeStyle, buildHtml, customCss, siteClass } from '../src/render.js';
+import { lensMap } from '../src/glass.js';
 import { build } from '../build.mjs';
 import { fetchListings } from '../sync-etsy.mjs';
 
@@ -134,6 +135,15 @@ test('the glass setting runs from almost transparent to almost solid', () => {
     assert.ok(num(solid, k) > 25, k);
   }
   assert.ok(clearClass.includes('g-clear') && !solidClass.includes('g-clear'));
+});
+
+test('the lens bends light inwards at the rim and not in the middle', () => {
+  const w = 200, h = 60, map = lensMap(w, h, 30, 20);
+  const at = (x, y) => [...map.slice((y * w + x) * 4, (y * w + x) * 4 + 2)];
+  assert.deepEqual(at(100, 30), [128, 128]);
+  assert.ok(at(1, 30)[0] > 190 && at(198, 30)[0] < 66, 'sides');
+  assert.ok(at(100, 1)[1] > 190 && at(100, 58)[1] < 66, 'top and bottom');
+  assert.ok(Math.abs(at(1, 30)[0] - 128) > Math.abs(at(12, 30)[0] - 128), 'fades away from the rim');
 });
 
 test('button text contrasts with the accent', () => {

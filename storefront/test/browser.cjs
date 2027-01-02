@@ -13,8 +13,8 @@ const shots = process.argv[2];
 (async () => {
   const browser = await chromium.launch();
   const errors = [];
-  const open = async (size) => {
-    const p = await (await browser.newContext({ viewport: size })).newPage();
+  const open = async (size, more) => {
+    const p = await (await browser.newContext({ viewport: size, ...more })).newPage();
     p.on('pageerror', (e) => errors.push(e.message));
     return p;
   };
@@ -82,7 +82,7 @@ const shots = process.argv[2];
   await shot('listings');
   await pane('layout'); await p.fill('#f-theme-glass', '0.02');
   await shot('clear-shop');
-  await p.goto(`${site}#home`); await p.evaluate(() => scrollTo(0, 560)); await shot('clear-home');
+  await p.goto(`${site}#home`); await p.evaluate(() => scrollTo(0, 560)); await shot('clear-home'); await p.fill('#f-theme-glass', '0.2'); await p.evaluate(() => scrollTo(0, 1000)); await shot('tiles');
   await p.goto(`${site}#item-sample-2`); await shot('clear-item');
   const back = await p.locator('#site .more.back').boundingBox(), photo = await p.locator('#gallery').boundingBox();
   assert.ok(back.height < 60 && back.y + back.height <= photo.y, 'the back link sits above the photo');
@@ -113,6 +113,23 @@ const shots = process.argv[2];
   await q.click('#editor .open');
   assert.equal(await q.textContent('#login-title'), 'Log in');
   await login(q); await shot('phone', q); await pane('pages', q); await shot('phone-pages', q);
+
+  // Browsers that cannot bend the live page get aligned copies behind each pane.
+  const s = await open({ width: 390, height: 844 }, { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1' });
+  await s.goto(site); await s.waitForSelector('header .refract');
+  await s.evaluate(() => scrollTo(0, 430)); await s.waitForTimeout(300);
+  const gap = await s.evaluate(() => {
+    const a = document.querySelector('#site > main').getBoundingClientRect(), b = document.querySelector('header .refract main').getBoundingClientRect();
+    return Math.hypot(a.left - b.left, a.top - b.top);
+  });
+  assert.ok(gap < 1, `the copy is ${gap}px out of line`);
+  assert.equal(await s.evaluate(() => { const ids = [...document.querySelectorAll('[id]')].map((x) => x.id); return ids.length - new Set(ids).size; }), 0);
+  const panes = await s.evaluate(() => [...document.querySelectorAll('.refract')].map((x) => [x.style.filter, x.firstChild.style.filter, getComputedStyle(x).overflow]));
+  assert.ok(panes.every(([outer, inner, clip]) => !outer && inner && clip === 'hidden'), 'the rounded pane trims the bent layer');
+  await shot('mirror-home', s);
+  await s.evaluate(() => scrollTo(0, 900)); await shot('mirror-tiles', s);
+  await s.goto(`${site}#item-sample-2`); await s.evaluate(() => scrollTo(0, 180)); await shot('mirror-item', s);
+  await s.goto(`${site}#shop`); await s.fill('#shop-search', 'vase'); assert.equal(await s.locator('#results .card').count(), 3); await shot('mirror-shop', s);
 
   assert.deepEqual(errors, []);
   await browser.close();

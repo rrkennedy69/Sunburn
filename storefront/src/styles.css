@@ -13,7 +13,7 @@ button,input,select,textarea{font:inherit}
 #site .glass{background:linear-gradient(160deg,color-mix(in srgb,var(--bg) var(--frost-a),transparent),color-mix(in srgb,var(--bg) var(--frost-b),transparent));color:var(--ink);-webkit-backdrop-filter:blur(var(--blur)) saturate(1.6);backdrop-filter:blur(var(--blur)) saturate(1.6);box-shadow:inset 1.5px 1.5px 1px -.5px #ffffffd9,inset -1px -1px 1px -.5px #ffffff8c,inset 0 0 10px color-mix(in srgb,#fff var(--glow),transparent),0 0 0 .5px #0000001f,0 8px 28px #0000001f}
 #site header{position:sticky;top:0;z-index:5;height:72px;margin-bottom:-72px;padding:12px 12px 0;pointer-events:none}
 #site header .bar{pointer-events:auto;display:flex;align-items:center;gap:8px 24px;height:54px;width:min(1000px,100%);margin:auto;padding:0 12px 0 24px;border-radius:99px}
-#site .brand{font-weight:600;letter-spacing:-.01em;margin-right:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#site .brand{font-weight:600;letter-spacing:-.01em;margin:-14px auto -14px -14px;padding:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #site .brand img{max-height:34px}
 #site header nav{display:flex;gap:4px;overflow-x:auto;flex:none;max-width:65%}
 #site header nav a{flex:none;padding:10px 14px;font-size:15px;border-radius:99px}
@@ -181,9 +181,20 @@ button,input,select,textarea{font:inherit}
 #site.c-bare .wall~main .card{padding:0;border-radius:0;background:none;color:inherit;box-shadow:none}
 #site.c-bare .wall~main .card :is(.name,.price){margin-inline:0}
 #site .wall~main .t-soft blockquote{background:color-mix(in srgb,var(--bg) 90%,transparent)}
+:where(#site .glass,#site .btn.clear,#site .chip){position:relative}
+#site.g-shine :is(.glass,.btn.clear)::after{content:"";position:absolute;inset:0;border-radius:inherit;padding:1.5px;pointer-events:none;background:conic-gradient(from var(--light,-35deg),#fff,#fff0 16%,#fff3 34%,#fff 50%,#fff0 66%,#fff3 84%,#fff);-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0)}
+#site .mirrored{isolation:isolate;-webkit-backdrop-filter:none;backdrop-filter:none}
+#site .refract{position:absolute;inset:0;z-index:-2;overflow:hidden;border-radius:inherit;background:var(--bg);color:var(--ink);text-shadow:none;pointer-events:none}
+#site .refract *{pointer-events:none}
+#site .refract>div{position:absolute;inset:0;overflow:hidden}
+/* The copy covers the pane's own tint, so the tint is laid over it again. */
+#site .mirrored::before{content:"";position:absolute;inset:0;z-index:-1;border-radius:inherit;background:inherit}
+
 /* Clear glass: text takes the picture's text color, with a soft halo for whatever passes behind. */
 #site.g-clear .glass{text-shadow:0 0 5px var(--bg),0 0 12px var(--bg)}
 #site.g-clear .wall~header .glass,#site.g-clear .wall~main :is(.filters,.card,.info,.buybar){color:var(--wall-ink);text-shadow:0 0 3px var(--wall-shade),0 0 10px var(--wall-shade)}
+/* Panes that content scrolls under get a light dimming layer, so their text reads over pale photos. */
+#site.g-clear .wall~header .glass,#site.g-clear .wall~main .buybar{--dimmed:color-mix(in srgb,var(--wall-shade) 26%,transparent);background:linear-gradient(var(--dimmed),var(--dimmed)),linear-gradient(160deg,color-mix(in srgb,var(--bg) var(--frost-a),transparent),color-mix(in srgb,var(--bg) var(--frost-b),transparent));text-shadow:0 1px 2px var(--wall-shade),0 0 7px var(--wall-shade),0 0 14px var(--wall-shade)}
 #site.g-clear .wall~main .btn.clear{color:var(--wall-ink);text-shadow:0 0 6px var(--wall-shade)}
 #site.g-clear .wall~main .t-pic .btn.clear{color:var(--own-ink)}
 #site.g-clear .filters :is(input,select){color:inherit}
