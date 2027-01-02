@@ -106,6 +106,7 @@ button,input,select,textarea{font:inherit}
 #site .filters{display:flex;gap:6px;margin-top:26px;position:sticky;top:78px;z-index:3;width:min(620px,100%);padding:6px;border-radius:99px}
 #site .filters input{flex:1}
 #site .filters :is(input,select){min-height:46px;padding:8px 16px;border:1px solid transparent;border-radius:99px;background:color-mix(in srgb,var(--ink) 6%,transparent);color:var(--ink);font-size:16px}
+#site .filters select{-webkit-appearance:none;appearance:none;padding-right:38px;background-image:linear-gradient(45deg,#0000 50%,currentColor 50%),linear-gradient(-45deg,#0000 50%,currentColor 50%);background-position:right 21px center,right 16px center;background-size:5px 5px;background-repeat:no-repeat}
 #site .filters option{color:#111;background:#fff}
 #site .chips{display:flex;gap:8px;margin-top:14px;overflow-x:auto;padding:3px}
 #site .chip{flex:none;display:flex;align-items:center;min-height:44px;padding:6px 18px;border-radius:var(--btn);background:var(--soft);font-size:15px}
@@ -193,9 +194,11 @@ button,input,select,textarea{font:inherit}
 :where(#site .glass,#site .btn.clear,#site .chip){position:relative}
 #site.g-shine :is(.glass,.btn.clear)::after{content:"";position:absolute;inset:0;border-radius:inherit;padding:1.5px;pointer-events:none;background:conic-gradient(from var(--light,-35deg),#fff,#fff0 16%,#fff3 34%,#fff 50%,#fff0 66%,#fff3 84%,#fff);-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0)}
 #site .mirrored{isolation:isolate;-webkit-backdrop-filter:none;backdrop-filter:none}
-#site .refract{position:absolute;inset:0;z-index:-2;overflow:hidden;border-radius:inherit;background:var(--bg);color:var(--ink);text-shadow:none;pointer-events:none}
+#site .refract{position:absolute;inset:0;z-index:-2;overflow:hidden;border-radius:inherit;color:var(--ink);text-shadow:none;pointer-events:none}
 #site .refract *{pointer-events:none}
-#site .refract>div{position:absolute;inset:0;overflow:hidden}
+#site .refract>div,#site .refract>div>div{position:absolute;inset:0;overflow:hidden;contain:strict}
+#site .refract>div>div{background:var(--bg)}
+#site .refract>div>div>img{object-fit:cover}
 /* The copy covers the pane's own tint, so the tint is laid over it again. */
 #site .mirrored::before{content:"";position:absolute;inset:0;z-index:-1;border-radius:inherit;background:inherit}
 
@@ -1015,11 +1018,15 @@ const lensMap = (w, h, radius, rim) => {
   return out;
 };
 
-/** The SVG filter that bends a picture through that map. Red, green and blue bend by slightly different amounts. */
-const lensFilter = ({ id, w, h, map, blur, reach, rainbow }) => {
+/**
+ * The SVG filter that bends a picture through that map. Red, green and blue bend by slightly
+ * different amounts. Its area is given relative to the pane (the default units): WebKit measures
+ * userSpaceOnUse from the page, which puts the bend outside the pane and leaves it blank.
+ */
+const lensFilter = ({ id, map, blur, reach, rainbow }) => {
   const pass = (name, k, row) => `<feDisplacementMap in="soft" in2="map" scale="${(reach * 2 * k).toFixed(1)}" xChannelSelector="R" yChannelSelector="G" result="${name}0"/><feColorMatrix in="${name}0" type="matrix" values="${[0, 1, 2].map((c) => (c === row ? [0, 1, 2].map((n) => +(n === c)) : [0, 0, 0]).join(' ') + ' 0 0').join(' ')} 0 0 0 1 0" result="${name}"/>`;
-  return `<svg width="0" height="0"><filter id="${id}" x="0" y="0" width="${w}" height="${h}" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
-    <feImage href="${map}" x="0" y="0" width="${w}" height="${h}" preserveAspectRatio="none" result="map"/><feGaussianBlur in="SourceGraphic" stdDeviation="${blur.toFixed(2)}" result="soft"/>
+  return `<svg width="0" height="0"><filter id="${id}" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">
+    <feImage href="${map}" preserveAspectRatio="none" result="map"/><feGaussianBlur in="SourceGraphic" stdDeviation="${blur.toFixed(2)}" result="soft"/>
     ${pass('r', 1, 0)}${pass('g', 1 - 0.16 * rainbow, 1)}${pass('b', 1 - 0.32 * rainbow, 2)}<feBlend in="r" in2="g" mode="screen" result="rg"/><feBlend in="rg" in2="b" mode="screen"/></filter></svg>`;
 };
 
@@ -1110,6 +1117,8 @@ const align = (el) => {
     Object.assign(copy.style, { width: `${b.width}px`, height: `${b.height}px`, transform: `translate(${b.left - box.left}px,${b.top - box.top}px)` });
   }
 };
+// Pictures settle after they load, so copies are lined up again when what they copy changes size.
+const sourceSizes = new ResizeObserver(() => soon());
 const mirror = (el, filter) => {
   const sources = behind(el).filter(Boolean);
   $(':scope > .refract', el)?.remove();
@@ -1120,13 +1129,16 @@ const mirror = (el, filter) => {
   pane.setAttribute('aria-hidden', 'true');
   const pairs = sources.map((src) => [src, copyOf(src)]);
   // The filter goes on an inner layer, so that the pane still trims the result to its rounded shape.
-  const lens = document.createElement('div');
-  lens.append(...pairs.map(([, c]) => c));
+  // The copies are trimmed inside it: WebKit sizes a filter by everything its element contains, even what is cut off.
+  const lens = document.createElement('div'), trim = document.createElement('div');
+  trim.append(...pairs.map(([, c]) => c));
+  lens.append(trim);
   lens.style.filter = filter;
   pane.append(lens);
   el.prepend(pane);
   el.classList.add('mirrored');
   mirrors.set(el, { pairs });
+  sources.forEach((src) => sourceSizes.observe(src));
   align(el);
 };
 
@@ -1138,11 +1150,30 @@ const bend = (el) => {
   const rim = Math.round(Math.min(34, h * 0.46));
   let box = document.getElementById(`box-${id}`);
   if (!box) { box = document.createElement('div'); box.id = `box-${id}`; $('#lenses').append(box); }
-  box.innerHTML = lensFilter({ id, w, h, map: mapFor(w, h, r, rim), blur: glass ** 1.9 * 8.4, reach: rim * 1.9 * strength, rainbow: Number(t.rainbow ?? 0.4) });
+  const map = mapFor(w, h, r, rim);
+  box.innerHTML = lensFilter({ id, map, blur: glass ** 1.9 * 8.4, reach: rim * 1.9 * strength, rainbow: Number(t.rainbow ?? 0.4) });
   const filter = `url(#${id}) saturate(1.35)`;
   if (canBend) el.style.backdropFilter = filter;
-  else mirror(el, filter);
+  else {
+    mirror(el, filter);
+    repaint(el, box, map);
+  }
 };
+// WebKit draws the filter before its map has loaded and does not draw it again by itself.
+// Once the map is ready, give the filter a new name so that it has to.
+let renamed = 0;
+async function repaint(el, box, map) {
+  const ready = new Image();
+  ready.src = map;
+  await ready.decode().catch(() => {});
+  for (const delay of [30, 250]) {
+    await new Promise((done) => { setTimeout(done, delay); });
+    const f = $('filter', box), lens = $(':scope > .refract > div', el);
+    if (!f || !lens || $('feImage', f).getAttribute('href') !== map) return;
+    f.id = `${el.dataset.lens}-${++renamed}`;
+    lens.style.filter = lens.style.filter.replace(/url\([^)]*\)/, `url(#${f.id})`);
+  }
+}
 const lensSizes = new ResizeObserver((list) => list.forEach((x) => bend(x.target)));
 const lensSeen = new IntersectionObserver((list) => list.forEach((x) => {
   if (x.isIntersecting) { lensSeen.unobserve(x.target); lensSizes.observe(x.target); }
@@ -1150,6 +1181,7 @@ const lensSeen = new IntersectionObserver((list) => list.forEach((x) => {
 const lenses = () => {
   lensSizes.disconnect();
   lensSeen.disconnect();
+  sourceSizes.disconnect();
   mirrors.clear();
   $('#lenses').replaceChildren();
   if (reduceGlass.matches || store.theme.bend === 0) return;
@@ -1163,7 +1195,8 @@ const relight = () => {
   for (const el of mirrors.keys()) align(el);
   if (!reduceMotion.matches) document.documentElement.style.setProperty('--light', `${(-35 + pointer * 70 + scrollY * 0.12).toFixed(1)}deg`);
 };
-const soon = () => { frame ||= requestAnimationFrame(relight); };
+function soon() { frame ||= requestAnimationFrame(relight); }
+for (const type of ['load', 'transitionend']) site.addEventListener(type, soon, true);
 addEventListener('scroll', soon, { passive: true });
 addEventListener('resize', soon);
 addEventListener('pointermove', (e) => { pointer = e.clientX / innerWidth - 0.5; soon(); }, { passive: true });

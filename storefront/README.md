@@ -84,6 +84,7 @@ Commit `site/index.html` after a build; a test checks that it is current.
 `src/glass.js` works out how a rounded glass rim refracts light (Snell's law) and
 draws it as a displacement map. Chromium applies it to the live page. Safari and
 Firefox cannot, so there `src/app.js` puts an aligned copy of the page behind each
-pane and bends that. The copy route is tested in Chromium with a Safari user
-agent, not in Safari itself. Strength, rainbow edges and the moving highlight are
+pane and bends that. `test/browser.cjs` only imitates Safari, so check glass
+changes in WebKit too: `node test/webkit.mjs <folder>` (Ubuntu package
+`webkit2gtk-driver`) drives the slider and saves screenshots. Strength, rainbow edges and the moving highlight are
 in Settings > Layout and glass.

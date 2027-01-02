@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { parseCsv, listingsFromCsv, mergeListings, findListings, checkout, money, textOn, decode, makeLogin, checkLogin, newerLogin, checkStore, videoOf, anyLink } from '../src/store.js';
 import { renderSite, themeStyle, buildHtml, customCss, siteClass } from '../src/render.js';
-import { lensMap } from '../src/glass.js';
+import { lensMap, lensFilter } from '../src/glass.js';
 import { build } from '../build.mjs';
 import { fetchListings } from '../sync-etsy.mjs';
 
@@ -144,6 +144,13 @@ test('the lens bends light inwards at the rim and not in the middle', () => {
   assert.ok(at(1, 30)[0] > 190 && at(198, 30)[0] < 66, 'sides');
   assert.ok(at(100, 1)[1] > 190 && at(100, 58)[1] < 66, 'top and bottom');
   assert.ok(Math.abs(at(1, 30)[0] - 128) > Math.abs(at(12, 30)[0] - 128), 'fades away from the rim');
+});
+
+test('the bend is placed relative to its pane, or Safari draws it somewhere else', () => {
+  const svg = lensFilter({ id: 'a', map: 'data:,', blur: 1, reach: 20, rainbow: 0.4 });
+  assert.ok(!svg.includes('userSpaceOnUse'));
+  assert.match(svg, /<filter id="a" x="0" y="0" width="1" height="1"/);
+  assert.match(svg, /<feImage href="data:," preserveAspectRatio="none"/);
 });
 
 test('button text contrasts with the accent', () => {

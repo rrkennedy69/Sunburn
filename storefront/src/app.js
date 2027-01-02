@@ -89,6 +89,8 @@ const align = (el) => {
     Object.assign(copy.style, { width: `${b.width}px`, height: `${b.height}px`, transform: `translate(${b.left - box.left}px,${b.top - box.top}px)` });
   }
 };
+// Pictures settle after they load, so copies are lined up again when what they copy changes size.
+const sourceSizes = new ResizeObserver(() => soon());
 const mirror = (el, filter) => {
   const sources = behind(el).filter(Boolean);
   $(':scope > .refract', el)?.remove();
@@ -99,13 +101,16 @@ const mirror = (el, filter) => {
   pane.setAttribute('aria-hidden', 'true');
   const pairs = sources.map((src) => [src, copyOf(src)]);
   // The filter goes on an inner layer, so that the pane still trims the result to its rounded shape.
-  const lens = document.createElement('div');
-  lens.append(...pairs.map(([, c]) => c));
+  // The copies are trimmed inside it: WebKit sizes a filter by everything its element contains, even what is cut off.
+  const lens = document.createElement('div'), trim = document.createElement('div');
+  trim.append(...pairs.map(([, c]) => c));
+  lens.append(trim);
   lens.style.filter = filter;
   pane.append(lens);
   el.prepend(pane);
   el.classList.add('mirrored');
   mirrors.set(el, { pairs });
+  sources.forEach((src) => sourceSizes.observe(src));
   align(el);
 };
 
@@ -117,11 +122,30 @@ const bend = (el) => {
   const rim = Math.round(Math.min(34, h * 0.46));
   let box = document.getElementById(`box-${id}`);
   if (!box) { box = document.createElement('div'); box.id = `box-${id}`; $('#lenses').append(box); }
-  box.innerHTML = lensFilter({ id, w, h, map: mapFor(w, h, r, rim), blur: glass ** 1.9 * 8.4, reach: rim * 1.9 * strength, rainbow: Number(t.rainbow ?? 0.4) });
+  const map = mapFor(w, h, r, rim);
+  box.innerHTML = lensFilter({ id, map, blur: glass ** 1.9 * 8.4, reach: rim * 1.9 * strength, rainbow: Number(t.rainbow ?? 0.4) });
   const filter = `url(#${id}) saturate(1.35)`;
   if (canBend) el.style.backdropFilter = filter;
-  else mirror(el, filter);
+  else {
+    mirror(el, filter);
+    repaint(el, box, map);
+  }
 };
+// WebKit draws the filter before its map has loaded and does not draw it again by itself.
+// Once the map is ready, give the filter a new name so that it has to.
+let renamed = 0;
+async function repaint(el, box, map) {
+  const ready = new Image();
+  ready.src = map;
+  await ready.decode().catch(() => {});
+  for (const delay of [30, 250]) {
+    await new Promise((done) => { setTimeout(done, delay); });
+    const f = $('filter', box), lens = $(':scope > .refract > div', el);
+    if (!f || !lens || $('feImage', f).getAttribute('href') !== map) return;
+    f.id = `${el.dataset.lens}-${++renamed}`;
+    lens.style.filter = lens.style.filter.replace(/url\([^)]*\)/, `url(#${f.id})`);
+  }
+}
 const lensSizes = new ResizeObserver((list) => list.forEach((x) => bend(x.target)));
 const lensSeen = new IntersectionObserver((list) => list.forEach((x) => {
   if (x.isIntersecting) { lensSeen.unobserve(x.target); lensSizes.observe(x.target); }
@@ -129,6 +153,7 @@ const lensSeen = new IntersectionObserver((list) => list.forEach((x) => {
 const lenses = () => {
   lensSizes.disconnect();
   lensSeen.disconnect();
+  sourceSizes.disconnect();
   mirrors.clear();
   $('#lenses').replaceChildren();
   if (reduceGlass.matches || store.theme.bend === 0) return;
@@ -142,7 +167,8 @@ const relight = () => {
   for (const el of mirrors.keys()) align(el);
   if (!reduceMotion.matches) document.documentElement.style.setProperty('--light', `${(-35 + pointer * 70 + scrollY * 0.12).toFixed(1)}deg`);
 };
-const soon = () => { frame ||= requestAnimationFrame(relight); };
+function soon() { frame ||= requestAnimationFrame(relight); }
+for (const type of ['load', 'transitionend']) site.addEventListener(type, soon, true);
 addEventListener('scroll', soon, { passive: true });
 addEventListener('resize', soon);
 addEventListener('pointermove', (e) => { pointer = e.clientX / innerWidth - 0.5; soon(); }, { passive: true });

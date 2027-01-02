@@ -126,6 +126,7 @@ const shots = process.argv[2];
   assert.equal(await s.evaluate(() => { const ids = [...document.querySelectorAll('[id]')].map((x) => x.id); return ids.length - new Set(ids).size; }), 0);
   const panes = await s.evaluate(() => [...document.querySelectorAll('.refract')].map((x) => [x.style.filter, x.firstChild.style.filter, getComputedStyle(x).overflow]));
   assert.ok(panes.every(([outer, inner, clip]) => !outer && inner && clip === 'hidden'), 'the rounded pane trims the bent layer');
+  assert.equal(await s.evaluate(() => getComputedStyle(document.querySelector('#site > main .tile .refract img')).objectFit), 'cover', 'copied photos are cropped like the originals');
   await shot('mirror-home', s);
   await s.evaluate(() => scrollTo(0, 900)); await shot('mirror-tiles', s);
   await s.goto(`${site}#item-sample-2`); await s.evaluate(() => scrollTo(0, 180)); await shot('mirror-item', s);

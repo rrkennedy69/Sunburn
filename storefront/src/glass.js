@@ -46,10 +46,14 @@ export const lensMap = (w, h, radius, rim) => {
   return out;
 };
 
-/** The SVG filter that bends a picture through that map. Red, green and blue bend by slightly different amounts. */
-export const lensFilter = ({ id, w, h, map, blur, reach, rainbow }) => {
+/**
+ * The SVG filter that bends a picture through that map. Red, green and blue bend by slightly
+ * different amounts. Its area is given relative to the pane (the default units): WebKit measures
+ * userSpaceOnUse from the page, which puts the bend outside the pane and leaves it blank.
+ */
+export const lensFilter = ({ id, map, blur, reach, rainbow }) => {
   const pass = (name, k, row) => `<feDisplacementMap in="soft" in2="map" scale="${(reach * 2 * k).toFixed(1)}" xChannelSelector="R" yChannelSelector="G" result="${name}0"/><feColorMatrix in="${name}0" type="matrix" values="${[0, 1, 2].map((c) => (c === row ? [0, 1, 2].map((n) => +(n === c)) : [0, 0, 0]).join(' ') + ' 0 0').join(' ')} 0 0 0 1 0" result="${name}"/>`;
-  return `<svg width="0" height="0"><filter id="${id}" x="0" y="0" width="${w}" height="${h}" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
-    <feImage href="${map}" x="0" y="0" width="${w}" height="${h}" preserveAspectRatio="none" result="map"/><feGaussianBlur in="SourceGraphic" stdDeviation="${blur.toFixed(2)}" result="soft"/>
+  return `<svg width="0" height="0"><filter id="${id}" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">
+    <feImage href="${map}" preserveAspectRatio="none" result="map"/><feGaussianBlur in="SourceGraphic" stdDeviation="${blur.toFixed(2)}" result="soft"/>
     ${pass('r', 1, 0)}${pass('g', 1 - 0.16 * rainbow, 1)}${pass('b', 1 - 0.32 * rainbow, 2)}<feBlend in="r" in2="g" mode="screen" result="rg"/><feBlend in="rg" in2="b" mode="screen"/></filter></svg>`;
 };
